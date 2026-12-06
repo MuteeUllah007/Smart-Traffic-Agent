@@ -1,0 +1,221 @@
+package traffic.grid;
+
+import traffic.model.Command;
+import traffic.model.TelemetryRecord;
+import traffic.routing.RouteFinder;
+
+import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/**
+ * The shared repository of live state: one {@link Intersection} per node of the road network, and the
+ * place where {@link Command}s are carried out.
+ *
+ * <pre>
+ * Abstraction function: AF(network, intersections) = the whole city: its roads and the live state of
+ *                       every intersection.
+ * Rep invariant:        intersections has exactly one entry for each node of network, and the entry for
+ *                       node n has id n.
+ * Rep exposure safety:  the map is built once in the constructor, is unmodifiable and never returned;
+ *                       Intersection objects are handed out but are themselves thread-safe ADTs that
+ *                       guard their own invariants; RoadNetwork is immutable.
+ * Thread safety argument:
+ *   the map is never modified after construction (safe publication through the final field), so lookups
+ *   need no lock. All mutable state lives inside the Intersection objects, whose methods are atomic. No
+ *   method here holds one Intersection's lock while acquiring another (each call touches one
+ *   intersection at a time), so lock ordering cannot produce deadlock. A command that touches several
+ *   intersections (ClearRoute) is a sequence of independently atomic steps, not one atomic unit; this is
+ *   acceptable because each step is a clamped, commutative green-time change.
+ * </pre>
+ */
+public final class SystemGrid {
+    /** Seconds of extra green given to each intersection on an emergency route. */
+    public static final int EMERGENCY_EXTENSION = 30;
+
+    /**
+     * The result of carrying out a command.
+     *
+     * @param effective false when the command changed nothing
+     * @param text      what happened, in words
+     */
+    public record Outcome(boolean effective, String text) {
+        /**
+         * Requires {@code text} non-null.
+         *
+         * @param effective false when the command changed nothing
+         * @param text      what happened, in words
+         * @throws NullPointerException if {@code text} is null
+         */
+        public Outcome {
+            Objects.requireNonNull(text, "text");
+        }
+    }
+
+    private final RoadNetwork network;
+    private final Map<String, Intersection> intersections;
+
+    /**
+     * Creates the grid with one fresh intersection per node.
+     *
+     * <p>Requires: both arguments non-null. Effects: every intersection is in its initial state, with
+     * silence measured from {@code startedAt}.
+     *
+     * @param network   the roads
+     * @param startedAt the time the system started watching
+     * @throws NullPointerException if an argument is null
+     */
+    public SystemGrid(RoadNetwork network, Instant startedAt) {
+        this.network = Objects.requireNonNull(network, "network");
+        Objects.requireNonNull(startedAt, "startedAt");
+        Map<String, Intersection> map = new TreeMap<>();
+        for (String id : network.nodes()) {
+            map.put(id, new Intersection(id, startedAt));
+        }
+        this.intersections = Collections.unmodifiableMap(map);
+        assert checkRep();
+    }
+
+    private boolean checkRep() {
+        if (!intersections.keySet().equals(network.nodes())) return false;
+        for (Map.Entry<String, Intersection> e : intersections.entrySet()) {
+            if (!e.getKey().equals(e.getValue().id())) return false;
+        }
+        return true;
+    }
+
+    /** @return the road network; immutable */
+    public RoadNetwork network() { return network; }
+
+    /**
+     * @param id an intersection id
+     * @return true iff the grid has an intersection with that id
+     */
+    public boolean contains(String id) { return id != null && intersections.containsKey(id); }
+
+    /**
+     * @param id an intersection id
+     * @return the (thread-safe) intersection with that id
+     * @throws IllegalArgumentException if there is no such intersection
+     */
+    public Intersection intersection(String id) {
+        Intersection i = intersections.get(id);
+        if (i == null) {
+            throw new IllegalArgumentException("unknown intersection " + id);
+        }
+        return i;
+    }
+
+    /**
+     * Routes a reading to its intersection.
+     *
+     * @param reading the reading
+     * @throws NullPointerException     if {@code reading} is null
+     * @throws IllegalArgumentException if the reading names an unknown intersection or is out of order
+     */
+    public void ingest(TelemetryRecord reading) {
+        Objects.requireNonNull(reading, "reading");
+        intersection(reading.intersectionId()).record(reading);
+    }
+
+    /**
+     * @return the intersections whose newest reading reports an accident (route searches avoid them);
+     *         a sorted, unmodifiable snapshot
+     */
+    public Set<String> blockedIntersections() {
+        Set<String> blocked = new TreeSet<>();
+        for (Intersection i : intersections.values()) {
+            Optional<TelemetryRecord> latest = i.latest();
+            if (latest.isPresent() && latest.get().accident()) {
+                blocked.add(i.id());
+            }
+        }
+        return Collections.unmodifiableSet(blocked);
+    }
+
+    /**
+     * Carries out a command.
+     *
+     * <p>Requires: {@code command} is non-null and names only intersections of this grid.
+     * <br>Effects: applies the command to the intersections it names (green changes are clamped by
+     * {@link Intersection}); advisory commands (Reroute, Alert) change no state.
+     *
+     * @param command what to do
+     * @return what happened, in words, and whether anything changed
+     * @throws NullPointerException     if {@code command} is null
+     * @throws IllegalArgumentException if the command names an unknown intersection
+     */
+    public Outcome apply(Command command) {
+        Objects.requireNonNull(command, "command");
+        if (command instanceof Command.ExtendGreen c) {
+            Intersection.GreenChange ch = intersection(c.intersectionId()).extendGreen(c.seconds());
+            return new Outcome(ch.changed(), c.intersectionId() + " green " + ch.before() + "s -> " + ch.after()
+                    + "s" + (ch.changed() ? "" : " (already at maximum)"));
+        }
+        if (command instanceof Command.ShortenGreen c) {
+            Intersection.GreenChange ch = intersection(c.intersectionId()).shortenGreen(c.seconds());
+            return new Outcome(ch.changed(), c.intersectionId() + " green " + ch.before() + "s -> " + ch.after()
+                    + "s" + (ch.changed() ? "" : " (already at minimum)"));
+        }
+        if (command instanceof Command.ClearRoute c) {
+            return clearRoute(c);
+        }
+        if (command instanceof Command.Reroute c) {
+            return reroute(c);
+        }
+        if (command instanceof Command.MarkDegraded c) {
+            boolean changed = intersection(c.intersectionId()).markDegraded();
+            return new Outcome(changed, c.intersectionId() + (changed ? " marked degraded (fixed timing)" : " already degraded"));
+        }
+        if (command instanceof Command.UseCycle c) {
+            boolean changed = intersection(c.intersectionId()).useCycle(c.cycle());
+            return new Outcome(changed, c.intersectionId() + (changed ? " now runs the " + c.cycle() + " cycle"
+                    : " already runs the " + c.cycle() + " cycle"));
+        }
+        if (command instanceof Command.AddWalkPhase c) {
+            int n = intersection(c.intersectionId()).addWalkPhase();
+            return new Outcome(true, c.intersectionId() + " walk phase added (total " + n + ")");
+        }
+        if (command instanceof Command.FlashingYellow c) {
+            boolean changed = intersection(c.intersectionId()).flashingYellow();
+            return new Outcome(changed, c.intersectionId() + (changed ? " now flashing yellow" : " already flashing yellow"));
+        }
+        if (command instanceof Command.Resume c) {
+            boolean changed = intersection(c.intersectionId()).resumeNormal();
+            return new Outcome(changed, c.intersectionId() + (changed ? " resumed normal operation" : " already operating normally"));
+        }
+        if (command instanceof Command.Alert c) {
+            return new Outcome(true, "ALERT: " + c.message());
+        }
+        throw new IllegalStateException("unhandled command " + command);
+    }
+
+    private Outcome clearRoute(Command.ClearRoute c) {
+        Optional<List<String>> route = RouteFinder.shortestRoute(network, c.from(), c.to(), blockedIntersections());
+        if (route.isEmpty()) {
+            return new Outcome(true, "no clear route from " + c.from() + " to " + c.to());
+        }
+        boolean changed = false;
+        for (String id : route.get()) {
+            changed |= intersection(id).extendGreen(EMERGENCY_EXTENSION).changed();
+        }
+        return new Outcome(changed, "priority route " + String.join(" -> ", route.get())
+                + " (+" + EMERGENCY_EXTENSION + "s green each)");
+    }
+
+    private Outcome reroute(Command.Reroute c) {
+        Set<String> blocked = blockedIntersections();
+        Optional<List<String>> route = RouteFinder.shortestRoute(network, c.from(), c.to(), blocked);
+        String avoiding = blocked.isEmpty() ? "" : " avoiding " + String.join(", ", blocked);
+        if (route.isEmpty()) {
+            return new Outcome(true, "no detour available from " + c.from() + " to " + c.to() + avoiding);
+        }
+        return new Outcome(true, "detour " + String.join(" -> ", route.get()) + avoiding);
+    }
+}
