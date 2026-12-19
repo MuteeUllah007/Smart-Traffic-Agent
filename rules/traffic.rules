@@ -1,0 +1,36 @@
+// SmartTraffic rules - written in the TrafficPolicy little language (see docs/rules.md).
+// Shape:  rule <Name> when <condition> then <action>[, <action>...];
+// All matching rules fire, in the order they appear in this file.
+
+// 1. Threshold + duration: a persistent long queue gets more green.
+rule HeavyQueue when queue(A1) > 20 for 3 readings then extendGreen(A1, 15);
+
+// 2. Threshold + duration: a persistently short queue gives green back.
+rule LightQueue when queue(A1) < 5 for 5 readings then shortenGreen(A1, 10);
+
+// 3. Event: an emergency vehicle gets a priority route to the hospital junction (uses the recursive route search).
+rule Ambulance when emergency(A1) then clearRoute(A1, B3);
+
+// 4. Absence of data: a silent sensor means degraded (fixed-timing) operation.
+rule SensorLost when silence(B2) > 30 then markDegraded(B2);
+
+// 5. Event + two actions: an accident triggers a detour (avoiding the accident site) and an alert.
+rule Accident when accident(B1) then reroute(A1, B3), alert("Accident at B1 - detour issued");
+
+// 6. Compound condition: slow AND long queue means gridlock.
+rule Gridlock when speed(A3) < 10 and queue(A3) > 15 then alert("Congestion at A3");
+
+// 7. Time window: use the long cycle during the morning rush.
+rule RushHour when time between 07:00 and 09:30 then useCycle(A1, long);
+
+// 8. Event: a pedestrian request adds a walk phase.
+rule Pedestrian when pedestrian(A2) then addWalkPhase(A2);
+
+// 9. Time window that wraps past midnight, combined with a queue condition.
+rule NightMode when time between 23:00 and 05:00 and queue(B3) < 3 then flashingYellow(B3);
+
+// 10. Cross-intersection: A1 is jammed while its neighbour B1 is quiet.
+rule Spillover when queue(A1) > 25 and queue(B1) < 10 then extendGreen(A1, 10);
+
+// 11. Counterpart of rule 9: during the day B3 returns to normal operation.
+rule WakeUp when time between 05:00 and 23:00 then resume(B3);

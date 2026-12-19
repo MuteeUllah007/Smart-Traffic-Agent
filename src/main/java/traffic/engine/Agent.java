@@ -1,0 +1,177 @@
+package traffic.engine;
+
+import traffic.grid.RoadNetwork;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * The concurrent runtime: one {@link ZoneAgentWorker} thread per zone, each fed by its own queue.
+ *
+ * <p>Routing: a reading goes to the queue of the zone its intersection belongs to; a tick is copied into every zone's
+ * queue, and each worker handles it only for the rules that zone owns (so each rule sees each tick exactly once).
+ * Within one zone events are handled in the order submitted, so a tick queued after a zone's readings sees all of
+ * them; different zones run in parallel.
+ *
+ * <p><b>Concurrency design.</b>
+ * <ul>
+ *   <li><i>Message passing:</i> producers and workers communicate only through {@link LinkedBlockingQueue}s, which are
+ *       thread-safe.</li>
+ *   <li><i>Shared memory:</i> workers share the grid, whose thread-safety is argued in {@code Intersection} and
+ *       {@code SystemGrid}. A cross-zone rule (one that reads A1 and B1) can be triggered by two workers at once, and
+ *       both may act on the same intersection; that race is exactly what the intersection's lock makes safe.</li>
+ *   <li><i>Idle detection:</i> {@code pending} counts submitted-but-unfinished events. It is incremented before the
+ *       event is queued and decremented after it was handled, so it is never 0 while work remains.
+ *       {@link #awaitIdle()} waits on a condition; the lock is held while checking and waiting, and the last worker
+ *       signals while holding the same lock, so no wake-up can be missed.</li>
+ * </ul>
+ */
+public final class Agent implements AutoCloseable {
+    private final RoadNetwork network;
+    private final EventHandler handler;
+    private final Map<String, BlockingQueue<Event>> queues = new TreeMap<>();   // built in constructor, never changed
+    private final List<Thread> threads = new ArrayList<>();
+    private final AtomicInteger pending = new AtomicInteger();
+    private final ReentrantLock idleLock = new ReentrantLock();
+    private final Condition idle = idleLock.newCondition();
+    private final List<String> errors = new CopyOnWriteArrayList<>();
+    private volatile boolean started;
+    private volatile boolean closed;
+
+    /**
+     * Requires both arguments non-null and the network to have at least one zone.
+     * Effects: an agent with a queue per zone, not yet started.
+     *
+     * @param network the roads and zones
+     * @param engine  the shared rule engine
+     * @throws NullPointerException     if an argument is null
+     * @throws IllegalArgumentException if the network has no zones
+     */
+    public Agent(RoadNetwork network, RuleEngine engine) {
+        this(network, EventHandler.forEngine(engine));
+    }
+
+    /**
+     * Like {@link #Agent(RoadNetwork, RuleEngine)} but with any handler (used by tests to inject failures).
+     *
+     * @param network the roads and zones
+     * @param handler what each worker does with an event
+     * @throws NullPointerException     if an argument is null
+     * @throws IllegalArgumentException if the network has no zones
+     */
+    public Agent(RoadNetwork network, EventHandler handler) {
+        this.network = Objects.requireNonNull(network, "network");
+        this.handler = Objects.requireNonNull(handler, "handler");
+        if (network.zones().isEmpty()) {
+            throw new IllegalArgumentException("network has no zones");
+        }
+        for (String zone : network.zones()) {
+            queues.put(zone, new LinkedBlockingQueue<>());
+        }
+    }
+
+    /**
+     * Starts one worker thread per zone.
+     *
+     * @throws IllegalStateException if already started or closed
+     */
+    public synchronized void start() {
+        if (started || closed) {
+            throw new IllegalStateException("agent already started or closed");
+        }
+        started = true;
+        for (Map.Entry<String, BlockingQueue<Event>> e : queues.entrySet()) {
+            ZoneAgentWorker worker = new ZoneAgentWorker(e.getKey(), e.getValue(), handler, errors::add, this::eventDone);
+            Thread t = new Thread(worker, "ZoneAgentWorker-" + e.getKey());
+            threads.add(t);
+            t.start();
+        }
+    }
+
+    /**
+     * Hands an event to the worker that owns it. Returns immediately.
+     *
+     * <p>Requires: the agent is started and not closed; a reading names an intersection of the network.
+     *
+     * @param event the event
+     * @throws NullPointerException     if {@code event} is null
+     * @throws IllegalStateException    if not started, or already closed
+     * @throws IllegalArgumentException if a reading names an unknown intersection
+     */
+    public void submit(Event event) {
+        Objects.requireNonNull(event, "event");
+        if (!started || closed) {
+            throw new IllegalStateException("agent is not running");
+        }
+        if (event instanceof Event.Reading r) {
+            pending.incrementAndGet();                   // count first, then queue: never 0 while work remains
+            queues.get(network.zoneOf(r.record().intersectionId())).add(event);
+        } else {
+            pending.addAndGet(queues.size());            // a tick goes to every zone
+            for (BlockingQueue<Event> q : queues.values()) {
+                q.add(event);
+            }
+        }
+    }
+
+    /**
+     * Blocks until every submitted event has been handled.
+     *
+     * @throws InterruptedException if the waiting thread is interrupted
+     */
+    public void awaitIdle() throws InterruptedException {
+        idleLock.lock();
+        try {
+            while (pending.get() > 0) {
+                idle.await();
+            }
+        } finally {
+            idleLock.unlock();
+        }
+    }
+
+    private void eventDone() {
+        if (pending.decrementAndGet() == 0) {
+            idleLock.lock();
+            try {
+                idle.signalAll();
+            } finally {
+                idleLock.unlock();
+            }
+        }
+    }
+
+    /** @return messages about events that could not be handled; a snapshot, empty if all went well */
+    public List<String> errors() { return List.copyOf(errors); }
+
+    /** Stops the workers (events still queued are dropped) and waits for them to finish. Safe to call twice. */
+    @Override
+    public void close() {
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+        }
+        for (Thread t : threads) {
+            t.interrupt();
+        }
+        for (Thread t : threads) {
+            try {
+                t.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+}
