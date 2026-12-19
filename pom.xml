@@ -37,6 +37,15 @@
 
   <build>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+        <configuration>
+          <release>${maven.compiler.release}</release>
+        </configuration>
+      </plugin>
+
       <!-- Generates the lexer/parser/visitor from src/main/antlr4/traffic/dsl/gen/TrafficPolicy.g4.
            The package (traffic.dsl.gen) is taken from the directory of the grammar file. -->
       <plugin>
