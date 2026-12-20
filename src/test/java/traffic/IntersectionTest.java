@@ -273,13 +273,13 @@ class IntersectionTest {
     // ---- concurrency ------------------------------------------------------------------------------------
 
     /**
-     * Deterministic check of the documented thread-safety argument ("every public method is synchronized on this").
-     * Stress tests can only find a missing lock by luck; this one finds it every time. Only id() is exempt: it returns a final field.
+     * Deterministic check of the documented thread-safety argument: every public instance method,
+     * including id() and toString(), checks the invariant while holding the same monitor.
      */
     @Test
-    void everyPublicMethodIsSynchronizedExceptTheFinalIdAccessor() {
+    void everyPublicInstanceMethodIsSynchronized() {
         for (Method m : Intersection.class.getDeclaredMethods()) {
-            if (Modifier.isPublic(m.getModifiers()) && !Modifier.isStatic(m.getModifiers()) && !m.getName().equals("id")) {
+            if (Modifier.isPublic(m.getModifiers()) && !Modifier.isStatic(m.getModifiers())) {
                 assertTrue(Modifier.isSynchronized(m.getModifiers()), m.getName() + " must be synchronized");
             }
         }

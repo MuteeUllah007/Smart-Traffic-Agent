@@ -21,14 +21,19 @@ import java.util.TreeSet;
  * <pre>
  * Abstraction function: AF(network, intersections) = the whole city: its roads and the live state of
  *                       every intersection.
- * Rep invariant:        intersections has exactly one entry for each node of network, and the entry for
- *                       node n has id n.
- * Rep exposure safety:  the map is built once in the constructor, is unmodifiable and never returned;
- *                       Intersection objects are handed out but are themselves thread-safe ADTs that
- *                       guard their own invariants; RoadNetwork is immutable.
+ * Rep invariant:        network is non-null; intersections is non-null, unmodifiable, and has exactly
+ *                       one entry for each node of network; each key is a non-blank network node and
+ *                       each value is non-null and has the same immutable id as its key.
+ * Rep exposure safety:  the map is a private unmodifiable copy and is never returned. intersection(id)
+ *                       intentionally returns the live mutable Intersection ADT owned by this grid,
+ *                       not a representation container: callers may perform its documented atomic
+ *                       operations, and the grid RI only depends on that object's immutable id.
+ *                       RoadNetwork and all telemetry/command values are immutable.
  * Thread safety argument:
  *   the map is never modified after construction (safe publication through the final field), so lookups
- *   need no lock. All mutable state lives inside the Intersection objects, whose methods are atomic. No
+ *   need no grid lock. Each invariant check reads a child's immutable id through the synchronized id()
+ *   method. No grid lock is held while taking a child lock, and child methods never call the grid, so no
+ *   lock cycle is possible. All mutable state lives inside Intersection objects, whose methods are atomic. No
  *   method here holds one Intersection's lock while acquiring another (each call touches one
  *   intersection at a time), so lock ordering cannot produce deadlock. A command that touches several
  *   intersections (ClearRoute) is a sequence of independently atomic steps, not one atomic unit; this is
@@ -79,36 +84,53 @@ public final class SystemGrid {
             map.put(id, new Intersection(id, startedAt));
         }
         this.intersections = Collections.unmodifiableMap(map);
+        // Constructors have no usable receiver invariant to check at entry. Check after all fields
+        // have been initialized; failed construction has no normally returned object to validate.
         assert checkRep();
     }
 
     private boolean checkRep() {
+        if (network == null || intersections == null) return false;
         if (!intersections.keySet().equals(network.nodes())) return false;
         for (Map.Entry<String, Intersection> e : intersections.entrySet()) {
-            if (!e.getKey().equals(e.getValue().id())) return false;
+            if (e.getKey() == null || e.getKey().isBlank() || e.getValue() == null
+                    || !network.contains(e.getKey()) || !e.getKey().equals(e.getValue().id())) return false;
         }
         return true;
     }
 
-    /** @return the road network; immutable */
-    public RoadNetwork network() { return network; }
+    /** @return the immutable road network */
+    public RoadNetwork network() {
+        assert checkRep();
+        RoadNetwork result = network;
+        assert checkRep();
+        return result;
+    }
 
     /**
      * @param id an intersection id
      * @return true iff the grid has an intersection with that id
      */
-    public boolean contains(String id) { return id != null && intersections.containsKey(id); }
+    public boolean contains(String id) {
+        assert checkRep();
+        boolean result = id != null && intersections.containsKey(id);
+        assert checkRep();
+        return result;
+    }
 
     /**
      * @param id an intersection id
-     * @return the (thread-safe) intersection with that id
+     * @return the grid-owned live, thread-safe intersection with that id; callers may use its
+     *         documented operations, while the grid's lookup map remains encapsulated
      * @throws IllegalArgumentException if there is no such intersection
      */
     public Intersection intersection(String id) {
+        assert checkRep();
         Intersection i = intersections.get(id);
         if (i == null) {
             throw new IllegalArgumentException("unknown intersection " + id);
         }
+        assert checkRep();
         return i;
     }
 
@@ -120,8 +142,10 @@ public final class SystemGrid {
      * @throws IllegalArgumentException if the reading names an unknown intersection or is out of order
      */
     public void ingest(TelemetryRecord reading) {
+        assert checkRep();
         Objects.requireNonNull(reading, "reading");
         intersection(reading.intersectionId()).record(reading);
+        assert checkRep();
     }
 
     /**
@@ -129,6 +153,7 @@ public final class SystemGrid {
      *         a sorted, unmodifiable snapshot
      */
     public Set<String> blockedIntersections() {
+        assert checkRep();
         Set<String> blocked = new TreeSet<>();
         for (Intersection i : intersections.values()) {
             Optional<TelemetryRecord> latest = i.latest();
@@ -136,7 +161,9 @@ public final class SystemGrid {
                 blocked.add(i.id());
             }
         }
-        return Collections.unmodifiableSet(blocked);
+        Set<String> result = Collections.unmodifiableSet(blocked);
+        assert checkRep();
+        return result;
     }
 
     /**
@@ -152,6 +179,14 @@ public final class SystemGrid {
      * @throws IllegalArgumentException if the command names an unknown intersection
      */
     public Outcome apply(Command command) {
+        assert checkRep();
+        Outcome result = applyCommand(command);
+        assert checkRep();
+        return result;
+    }
+
+    /** Applies one command after the public boundary invariant check. */
+    private Outcome applyCommand(Command command) {
         Objects.requireNonNull(command, "command");
         if (command instanceof Command.ExtendGreen c) {
             Intersection.GreenChange ch = intersection(c.intersectionId()).extendGreen(c.seconds());
@@ -217,5 +252,13 @@ public final class SystemGrid {
             return new Outcome(true, "no detour available from " + c.from() + " to " + c.to() + avoiding);
         }
         return new Outcome(true, "detour " + String.join(" -> ", route.get()) + avoiding);
+    }
+
+    @Override
+    public String toString() {
+        assert checkRep();
+        String result = "SystemGrid[network=" + network + ", intersections=" + intersections.values() + "]";
+        assert checkRep();
+        return result;
     }
 }

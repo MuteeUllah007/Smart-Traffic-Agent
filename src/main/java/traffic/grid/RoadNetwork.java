@@ -22,9 +22,10 @@ import java.util.TreeSet;
  *   no intersection is its own neighbour
  *   roads are symmetric: v in adjacency[u] iff u in adjacency[v]
  *   every neighbour list is sorted and has no duplicates
+ *   every intersection id and zone name is non-null and non-blank
  * Rep exposure safety:
- *   both maps and every list in them are unmodifiable copies made in the constructor; nothing
- *   mutable is ever returned.
+ *   both maps and every list in them are private unmodifiable copies made in the constructor;
+ *   returned sets are unmodifiable snapshots/views and all elements are immutable strings.
  * Thread safety: immutable, hence safe to share between threads without locking.
  * </pre>
  */
@@ -36,7 +37,8 @@ public final class RoadNetwork {
      * Builds a network.
      *
      * <p>Requires: every neighbour named in {@code roads} is itself a key of {@code roads}; roads are
-     * symmetric; no intersection neighbours itself; {@code zoneOf} has exactly the same keys as {@code roads}.
+     * symmetric; no intersection neighbours itself; all intersection identifiers and zone names
+     * are non-blank; {@code zoneOf} has exactly the same keys as {@code roads}.
      * <br>Effects: creates an immutable network equal to the arguments at the time of the call.
      *
      * @param roads  for each intersection, the intersections directly connected to it
@@ -50,13 +52,28 @@ public final class RoadNetwork {
         Map<String, List<String>> adj = new TreeMap<>();
         for (Map.Entry<String, ? extends Collection<String>> e : roads.entrySet()) {
             String node = Objects.requireNonNull(e.getKey(), "node");
-            List<String> neighbours = List.copyOf(new TreeSet<>(e.getValue()));
+            if (node.isBlank()) throw new IllegalArgumentException("intersection id must not be blank");
+            Collection<String> supplied = Objects.requireNonNull(e.getValue(), "neighbours for " + node);
+            TreeSet<String> sorted = new TreeSet<>();
+            for (String neighbour : supplied) {
+                Objects.requireNonNull(neighbour, "neighbour of " + node);
+                if (neighbour.isBlank()) throw new IllegalArgumentException("neighbour id must not be blank");
+                sorted.add(neighbour);
+            }
+            List<String> neighbours = List.copyOf(sorted);
             if (neighbours.contains(node)) {
                 throw new IllegalArgumentException(node + " cannot be its own neighbour");
             }
             adj.put(node, neighbours);
         }
-        Map<String, String> zoneCopy = new TreeMap<>(zoneOf);
+        Map<String, String> zoneCopy = new TreeMap<>();
+        for (Map.Entry<String, String> e : zoneOf.entrySet()) {
+            String node = Objects.requireNonNull(e.getKey(), "zone intersection id");
+            String zone = Objects.requireNonNull(e.getValue(), "zone name for " + node);
+            if (node.isBlank()) throw new IllegalArgumentException("intersection id must not be blank");
+            if (zone.isBlank()) throw new IllegalArgumentException("zone name must not be blank");
+            zoneCopy.put(node, zone);
+        }
         if (!adj.keySet().equals(zoneCopy.keySet())) {
             throw new IllegalArgumentException("every intersection needs exactly one zone");
         }
@@ -94,15 +111,24 @@ public final class RoadNetwork {
         for (String id : roads.keySet()) {
             zoneOf.put(id, id.startsWith("A") ? "ZoneA" : "ZoneB");
         }
-        return new RoadNetwork(roads, zoneOf);
+        RoadNetwork result = new RoadNetwork(roads, zoneOf);
+        // Static factories have no receiver to check at entry; the constructor checks the result,
+        // and this assertion documents/checks the factory's normal-return invariant.
+        assert result.checkRep();
+        return result;
     }
 
     private boolean checkRep() {
+        if (adjacency == null || zones == null) return false;
         if (!adjacency.keySet().equals(zones.keySet())) return false;
         for (Map.Entry<String, List<String>> e : adjacency.entrySet()) {
             String u = e.getKey();
+            if (u == null || u.isBlank() || e.getValue() == null) return false;
+            String zone = zones.get(u);
+            if (zone == null || zone.isBlank()) return false;
             String previous = null;
             for (String v : e.getValue()) {
+                if (v == null || v.isBlank()) return false;
                 if (v.equals(u)) return false;
                 if (previous != null && previous.compareTo(v) >= 0) return false;   // sorted and distinct
                 previous = v;
@@ -116,7 +142,9 @@ public final class RoadNetwork {
     /** @return all intersection ids in sorted order; unmodifiable */
     public Set<String> nodes() {
         assert checkRep();
-        return Collections.unmodifiableSet(adjacency.keySet());
+        Set<String> result = Collections.unmodifiableSet(adjacency.keySet());
+        assert checkRep();
+        return result;
     }
 
     /**
@@ -125,7 +153,9 @@ public final class RoadNetwork {
      */
     public boolean contains(String id) {
         assert checkRep();
-        return id != null && adjacency.containsKey(id);
+        boolean result = id != null && adjacency.containsKey(id);
+        assert checkRep();
+        return result;
     }
 
     /**
@@ -141,6 +171,7 @@ public final class RoadNetwork {
         if (ns == null) {
             throw new IllegalArgumentException("unknown intersection " + id);
         }
+        assert checkRep();
         return ns;
     }
 
@@ -155,12 +186,23 @@ public final class RoadNetwork {
         if (z == null) {
             throw new IllegalArgumentException("unknown intersection " + id);
         }
+        assert checkRep();
         return z;
     }
 
     /** @return the zone names in sorted order; unmodifiable */
     public Set<String> zones() {
         assert checkRep();
-        return Collections.unmodifiableSet(new TreeSet<>(zones.values()));
+        Set<String> result = Collections.unmodifiableSet(new TreeSet<>(zones.values()));
+        assert checkRep();
+        return result;
+    }
+
+    @Override
+    public String toString() {
+        assert checkRep();
+        String result = "RoadNetwork[nodes=" + adjacency.keySet() + ", zones=" + zones + "]";
+        assert checkRep();
+        return result;
     }
 }

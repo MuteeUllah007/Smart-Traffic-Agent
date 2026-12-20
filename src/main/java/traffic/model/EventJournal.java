@@ -9,9 +9,10 @@ import java.util.Objects;
  *
  * <pre>
  * Abstraction function: AF(entries) = the sequence of events logged so far, oldest first.
- * Rep invariant:        entries contains no null element.
+ * Rep invariant:        entries is non-null and contains no null element.
  * Rep exposure safety:  entries is private and never returned; snapshot() returns an
- *                       unmodifiable copy of immutable elements.
+ *                       unmodifiable copy of immutable EventLog values. Appended entries and
+ *                       their Command components are themselves immutable.
  * Thread safety:        every public method is synchronized on this, so appends are atomic
  *                       and a snapshot is always a consistent prefix of the history.
  * </pre>
@@ -19,7 +20,14 @@ import java.util.Objects;
 public final class EventJournal {
     private final List<EventLog> entries = new ArrayList<>();
 
+    /** Creates an empty journal. Constructors check the invariant after initialization; there is no
+     * initialized receiver on which to perform an entry check. */
+    public EventJournal() {
+        assert checkRep();
+    }
+
     private boolean checkRep() {
+        if (entries == null) return false;
         for (EventLog e : entries) {
             if (e == null) return false;
         }
@@ -55,5 +63,13 @@ public final class EventJournal {
         int n = entries.size();
         assert checkRep();
         return n;
+    }
+
+    @Override
+    public synchronized String toString() {
+        assert checkRep();
+        String result = "EventJournal[size=" + entries.size() + "]";
+        assert checkRep();
+        return result;
     }
 }
