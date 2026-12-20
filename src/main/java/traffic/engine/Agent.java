@@ -18,19 +18,23 @@ import java.util.concurrent.locks.ReentrantLock;
  * The concurrent runtime: one {@link ZoneAgentWorker} thread per zone, each fed by its own queue.
  *
  * <p>Routing: a reading goes to the queue of the zone its intersection belongs to; a tick is copied into every zone's
- * queue, and each worker handles it only for the rules that zone owns (so each rule sees each tick exactly once).
- * Within one zone events are handled in the order submitted, so a tick queued after a zone's readings sees all of
- * them; different zones run in parallel.
+ * queue, and each worker handles its zone's time-driven rules (so each rule sees each tick exactly once). A reading may
+ * trigger a data-driven rule owned by another zone when that reading is one of the rule's dependencies.
+ * Within one zone events are handled in queue order. {@link ScenarioReplayer} uses an idle barrier between all
+ * readings at an event time and ticks at that time, so a tick cannot overtake another zone's same-time reading.
+ * Different zones continue to handle their queues in parallel.
  *
  * <p><b>Concurrency design.</b>
  * <ul>
  *   <li><i>Message passing:</i> producers and workers communicate only through {@link LinkedBlockingQueue}s, which are
- *       thread-safe.</li>
+ *       thread-safe. Per-rule locks serialize a cross-zone rule reached by workers in more than one zone.</li>
  *   <li><i>Shared memory:</i> workers share the grid, whose thread-safety is argued in {@code Intersection} and
  *       {@code SystemGrid}. A cross-zone rule (one that reads A1 and B1) can be triggered by two workers at once, and
- *       both may act on the same intersection; that race is exactly what the intersection's lock makes safe.</li>
- *   <li><i>Idle detection:</i> {@code pending} counts submitted-but-unfinished events. It is incremented before the
- *       event is queued and decremented after it was handled, so it is never 0 while work remains.
+ *       both may act on the same intersection; each command is atomic under the intersection lock, but conflicting
+ *       commands need not commute and their final result can depend on execution order.</li>
+ *   <li><i>Idle detection:</i> {@code pending} counts accepted, unfinished worker deliveries. Submission and shutdown
+ *       are serialized; shutdown cancels queued deliveries and decrements their count, while in-flight deliveries
+ *       finish before workers terminate.
  *       {@link #awaitIdle()} waits on a condition; the lock is held while checking and waiting, and the last worker
  *       signals while holding the same lock, so no wake-up can be missed.</li>
  * </ul>
@@ -44,8 +48,8 @@ public final class Agent implements AutoCloseable {
     private final ReentrantLock idleLock = new ReentrantLock();
     private final Condition idle = idleLock.newCondition();
     private final List<String> errors = new CopyOnWriteArrayList<>();
-    private volatile boolean started;
-    private volatile boolean closed;
+    private boolean started;
+    private boolean closed;
 
     /**
      * Requires both arguments non-null and the network to have at least one zone.
@@ -80,7 +84,7 @@ public final class Agent implements AutoCloseable {
     }
 
     /**
-     * Starts one worker thread per zone.
+     * Starts one worker thread per zone. Starting is serialized with submission and shutdown.
      *
      * @throws IllegalStateException if already started or closed
      */
@@ -107,14 +111,15 @@ public final class Agent implements AutoCloseable {
      * @throws IllegalStateException    if not started, or already closed
      * @throws IllegalArgumentException if a reading names an unknown intersection
      */
-    public void submit(Event event) {
+    public synchronized void submit(Event event) {
         Objects.requireNonNull(event, "event");
         if (!started || closed) {
             throw new IllegalStateException("agent is not running");
         }
         if (event instanceof Event.Reading r) {
-            pending.incrementAndGet();                   // count first, then queue: never 0 while work remains
-            queues.get(network.zoneOf(r.record().intersectionId())).add(event);
+            String zone = network.zoneOf(r.record().intersectionId()); // validate before accounting
+            pending.incrementAndGet();
+            queues.get(zone).add(event);
         } else {
             pending.addAndGet(queues.size());            // a tick goes to every zone
             for (BlockingQueue<Event> q : queues.values()) {
@@ -153,25 +158,44 @@ public final class Agent implements AutoCloseable {
     /** @return messages about events that could not be handled; a snapshot, empty if all went well */
     public List<String> errors() { return List.copyOf(errors); }
 
-    /** Stops the workers (events still queued are dropped) and waits for them to finish. Safe to call twice. */
+    /**
+     * Stops accepting work, cancels queued deliveries, interrupts workers and waits for in-flight handlers to return.
+     * A handler that ignores interruption can delay close; accepted queued work is always cancelled and accounted for.
+     * Safe to call more than once from a non-worker thread. A worker callback must not close its own agent because close
+     * waits for worker termination; this call is rejected before changing lifecycle state. Submission and shutdown
+     * transitions are serialized on this agent.
+     *
+     * @throws IllegalStateException if called by one of this agent's worker threads
+     */
     @Override
     public void close() {
+        List<Thread> workers;
         synchronized (this) {
-            if (closed) {
-                return;
+            if (threads.contains(Thread.currentThread())) {
+                throw new IllegalStateException("worker thread cannot close its agent");
             }
-            closed = true;
+            if (!closed) {
+                closed = true;
+                // Queue removal races safely with take(): each delivery is either drained here or owned by a worker.
+                for (BlockingQueue<Event> q : queues.values()) {
+                    Event cancelled;
+                    while ((cancelled = q.poll()) != null) eventDone();
+                }
+                for (Thread t : threads) t.interrupt();
+            }
+            workers = List.copyOf(threads);
         }
-        for (Thread t : threads) {
-            t.interrupt();
-        }
-        for (Thread t : threads) {
-            try {
-                t.join(2000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
+        // Workers may finish handlers that call lifecycle methods. Never hold the lifecycle monitor while joining.
+        boolean interrupted = false;
+        for (Thread t : workers) {
+            while (t.isAlive()) {
+                try {
+                    t.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
             }
         }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 }

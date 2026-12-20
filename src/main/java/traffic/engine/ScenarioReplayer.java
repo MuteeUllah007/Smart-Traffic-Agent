@@ -23,9 +23,11 @@ import java.util.Objects;
  * </pre>
  * Timestamps must be non-decreasing. Within one instant, readings are played before ticks.
  *
- * <p>{@link #replay} submits all events that share a timestamp, then waits until the agent is idle before moving on. The
- * zones therefore work in parallel <i>within</i> one instant, but the instants stay in order, which makes the demo
- * outcome deterministic.
+ * <p>{@link #replay} submits same-time readings in stable scenario order and waits for all workers after each reading;
+ * only after those readings finish does it submit the timestamp's ticks. This keeps a cross-zone condition's reading
+ * prefix well-defined and prevents ticks from overtaking current-time telemetry. The replay utility serializes event-time
+ * steps; direct {@link Agent#submit(Event)} producers still use parallel zone workers. Arbitrary conflicting commands
+ * from independent producers can remain order-dependent.
  */
 public final class ScenarioReplayer {
     private ScenarioReplayer() { }
@@ -103,7 +105,7 @@ public final class ScenarioReplayer {
     }
 
     /**
-     * Plays events into a running agent, waiting for it to go idle after each instant.
+     * Plays events into a running agent, waiting after each same-time reading and before moving past that instant's ticks.
      *
      * <p>Requires: {@code agent} is started; {@code events} are in non-decreasing time order.
      *
@@ -115,11 +117,18 @@ public final class ScenarioReplayer {
         int i = 0;
         while (i < events.size()) {
             Instant instant = events.get(i).timestamp();
+            List<Event> ticks = new ArrayList<>();
             while (i < events.size() && events.get(i).timestamp().equals(instant)) {
-                agent.submit(events.get(i));
+                Event event = events.get(i);
+                if (event instanceof Event.Tick) ticks.add(event);
+                else {
+                    agent.submit(event);
+                    agent.awaitIdle(); // global barrier before another reading can trigger cross-zone rules
+                }
                 i++;
             }
-            agent.awaitIdle();
+            for (Event tick : ticks) agent.submit(tick);
+            if (!ticks.isEmpty()) agent.awaitIdle();
         }
     }
 

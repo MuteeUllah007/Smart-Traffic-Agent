@@ -80,12 +80,12 @@ class RuleEngineTest {
     }
 
     @Test
-    void crossZoneRuleIsEvaluatedOnlyByItsOwnerZone() {
+    void crossZoneRuleIsReevaluatedWhenEitherReferencedIntersectionChanges() {
         engine.onReading(TestData.reading("B1", 5, 30, min(0)));
         engine.onReading(TestData.reading("A1", 30, 30, min(1)));
         assertEquals(1, count("Spillover"), "A1's reading (zone A, the owner) triggers it");
         engine.onReading(TestData.reading("B1", 4, 30, min(2)));
-        assertEquals(1, count("Spillover"), "B1's reading belongs to zone B, which does not own Spillover");
+        assertEquals(2, count("Spillover"), "a later B1 dependency change must re-evaluate the rule");
     }
 
     @Test

@@ -17,7 +17,7 @@ telemetry (CSV scenario) --> Agent --> ZoneAgentWorker threads --> RuleEngine --
 * Telemetry per reading: lane queues, average speed, emergency / accident / pedestrian flags, timestamp.
 * The agent loop: **sense** (a reading arrives and is stored), **decide** (rules that could have changed are evaluated), **act**
   (the commands of the matching rules are applied and logged).
-* Everything is deterministic and repeatable because the agent uses **event time** (the timestamps of the data), never the wall clock.
+* Scenario replay uses event time and explicit worker-idle barriers. Its ordered event stream is repeatable for this runtime; arbitrary concurrent producers can still race on cross-zone snapshots and conflicting commands.
 
 ## 2. Concept mapping and reasoning
 
@@ -121,35 +121,42 @@ intersections and duplicate names are reported the same way. A 500-case random t
 ### 5.1 Design
 
 * **Message passing:** `Agent` owns one `LinkedBlockingQueue` per zone and one `ZoneAgentWorker` thread per zone. A reading goes to the
-  queue of its zone; a clock tick is copied into every zone's queue. Producers and workers share nothing but the queues.
+  queue of its zone; a clock tick is copied into every zone's queue. Queues transfer events safely; workers also share the grid,
+  journal and rule engine state, protected by their documented locks.
 * **Shared memory:** workers share the `SystemGrid`. A rule evaluated by ZoneA's worker may command intersections in ZoneB (for example
   an emergency route that crosses zones) while ZoneB's worker is recording readings for the same intersection. This is the real race
   the locking has to handle.
-* **Rule ownership:** each rule is evaluated by exactly one zone's worker (the zone of its home intersection). This makes every rule's
-  evaluations sequential and prevents duplicate firing (bug 2 in the bug log).
-* **Determinism:** `ScenarioReplayer` submits all events of one instant, then waits (`Agent.awaitIdle`) until every worker is done before
-  moving to the next instant. Zones therefore work in parallel *within* an instant, but instants stay ordered. Within an instant readings
-  precede ticks, and each zone's FIFO queue guarantees a tick is processed after that zone's readings (bug 1). The concurrent run is tested
-  to produce exactly the same log as a single-threaded run, 40 times in a row.
+* **Rule evaluation:** time-driven rules are owned by one zone. Data-driven rules are rechecked when any referenced intersection changes,
+  including a non-owner zone. A per-rule lock prevents simultaneous evaluation of one rule; the engine suppresses a second successful
+  cross-zone firing after an owner-zone success at the same timestamp. Owner-zone reading events remain separate triggers, preserving for-N behavior.
+* **Replay ordering:** `ScenarioReplayer` waits for all workers after each same-time reading, then submits that time's ticks and waits again.
+  This gives replay a stable global event prefix and prevents a tick from overtaking current-time telemetry. Replay event steps are ordered;
+  independent direct `Agent.submit` calls still execute in parallel and do not have a global event-time snapshot barrier. The shipped scenario's
+  concurrent replay log is compared with sequential replay 40 times.
 
 ### 5.2 Thread-safety arguments
 
-* **`Intersection`:** all state is private; every public method except the final-field accessor `id()` is `synchronized` on `this`, so every
+* **`Intersection`:** all state is private; every public instance method, including `id()` and `toString()`, is `synchronized` on `this`, so every
   method is atomic with respect to every other. The invariant holds whenever the lock is free, hence no thread can ever observe it broken.
   There is only this one lock, so there is no deadlock. Green changes return a `GreenChange(before, after)` measured inside the lock, so
   "did it change?" is never computed from two separate reads.
 * **`SystemGrid`:** the map of intersections is built once and never modified (safe publication through a `final` field), so lookups need
   no lock. No method holds one intersection's lock while acquiring another, so lock-ordering deadlock is impossible. A multi-intersection
-  command (`ClearRoute`) is a sequence of individually atomic, clamped, commutative steps, not one atomic unit. That is acceptable here and
-  stated openly.
+  command (`ClearRoute`) is a sequence of individually atomic steps, not one atomic unit. Clamped extensions and shortenings are not
+  commutative, so concurrent conflicting commands can produce different valid final green times depending on lock acquisition order.
 * **`EventJournal`:** every public method is `synchronized`; a snapshot is always a consistent prefix of the history.
-* **`RuleEngine`:** immutable after construction; all shared state it touches is in the two classes above.
-* **`Agent`:** `pending` (events submitted but not finished) is incremented *before* an event is queued and decremented *after* it was
-  handled, so it is never zero while work remains. `awaitIdle` checks and waits under a lock and the last worker signals under the same
-  lock, so a wake-up cannot be lost. Workers survive failures: any `RuntimeException` or `AssertionError` while handling an event is
-  reported and the worker carries on (bug 4).
-* **Known limitation:** a rule's check-then-act is not atomic as a whole (another zone may change a queue between the check and the
-  action). Every command is individually atomic and keeps every invariant, which is the guarantee we claim.
+* **`RuleEngine`:** rules and ownership metadata are immutable; per-rule locks protect the mutable last-fire timestamp/zone bookkeeping.
+  Different rules can evaluate in parallel, with grid and journal state protected by their ADTs.
+* **`Agent`:** submission validates before incrementing `pending`; `submit`, `start`, and the shutdown transition are serialized. On close, queued deliveries
+  are cancelled and removed from `pending`; in-flight handlers are interrupted and close waits for them to return after releasing the
+  lifecycle monitor. `awaitIdle` waits for all accepted deliveries to complete or be cancelled. A custom handler that ignores interruption
+  can delay close. Worker callbacks cannot call `close()`; the call is rejected before shutdown begins because joining from a worker
+  could self-join or make workers wait on each other. A latch-based regression holds both ZoneA and ZoneB reading handlers until both have entered, demonstrating actual
+  overlap for direct `Agent.submit` telemetry; the default `ScenarioReplayer` intentionally serializes each same-time reading step.
+* **Known limitations:** direct concurrent producers do not receive a global cross-zone snapshot protocol. Data-driven rules see state as
+  processed at their trigger and may observe a mixed prefix. Rule locks serialize each rule but do not make check-and-act atomic with other
+  rules. Conflicting commands such as extend and shorten are individually safe but order-dependent; general deterministic conflict resolution
+  would require a broader event-time command scheduler.
 
 ### 5.3 How the race claims are tested
 
@@ -163,7 +170,7 @@ intersections and duplicate names are reported the same way. A 500-case random t
 
 ## 6. Testing
 
-216 JUnit 5 tests (`mvn test`).
+230 JUnit 5 tests (`mvn clean test`, after the final concurrency verification).
 
 **Black-box, by equivalence partitioning and boundary values** (derived from the contracts). Example, `Intersection.extendGreen(seconds)`
 from the default 30 s:
