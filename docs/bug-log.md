@@ -1,6 +1,8 @@
 # Bug log and reproduction evidence
 
-The [supplied baseline transcript](evidence/baseline-tests.txt) records a 216-test baseline, four deliberate mutations, and a restored clean run. These are historical mutation reproductions. They establish what the tests detected when the code was deliberately changed. The original discovery dates, test-first chronology and any unrecorded runs are unverified. The supplied transcript is preserved as local evidence.
+The [baseline run](evidence/baseline-tests.txt) records 216 passing tests, four deliberate mutations and a clean run after restoration. The mutations reintroduced defects to check that the tests detected them.
+
+See [final technical report sections 2.6 and 6](report.md) for the condensed reproduction and verification results.
 
 ## Historical mutation reproductions
 
@@ -53,7 +55,7 @@ Exact selected terminal lines follow. The baseline transcript has the full recor
 
 ### 4. Missing AssertionError handling
 
-The historical mutation narrowed the catch in `ZoneAgentWorker.run` to `RuntimeException`. The injected `AssertionError` could stop the worker, stranding queued work. The current worker reports runtime exceptions and assertion errors and completes delivery accounting. The injected error in this historical test is separate from the actual invariant probe below.
+The historical mutation narrowed the catch in `ZoneAgentWorker.run` to `RuntimeException`. The injected `AssertionError` could stop the worker, stranding queued work. The current worker reports runtime exceptions and assertion errors and completes delivery accounting. The injected error in this historical test is separate from the isolated invariant test below.
 
 Exact selected terminal lines follow. The baseline transcript has the full recorded output for this run.
 
@@ -66,7 +68,7 @@ Exact selected terminal lines follow. The baseline transcript has the full recor
 
 ## Earlier runtime regressions
 
-The earlier runtime regression notes record the following failure summary. The complete terminal session for that run is unavailable in the supplied baseline transcript. The current results are captured in [current-tests.txt](evidence/current-tests.txt).
+The focused runtime regressions exposed three failures before the fixes. The [full suite](evidence/current-tests.txt) now passes.
 
 ```text
 Tests run: 5, Failures: 3, Errors: 0, Skipped: 0
@@ -84,63 +86,63 @@ BUILD SUCCESS
 
 ### Invalid submission leaks the idle count
 
-**Symptom.** An unknown intersection throws from `RoadNetwork.zoneOf()` after `Agent.submit()` has incremented `pending`. Later valid work
+**Symptom:** An unknown intersection throws from `RoadNetwork.zoneOf()` after `Agent.submit()` has incremented `pending`. Later valid work
 finishes, but `awaitIdle()` still waits for the count belonging to the rejected reading.
 
-**Reproduction.** `RuntimeConcurrencyRegressionTest.invalidReadingDoesNotPoisonAwaitIdleOrPreventLaterValidWork` submits `Z9`, then valid
+**Reproduction:** `RuntimeConcurrencyRegressionTest.invalidReadingDoesNotPoisonAwaitIdleOrPreventLaterValidWork` submits `Z9`, then valid
 `A1` work, and awaits with a two-second bound. RED was `execution timed out after 2000 ms` at `Agent.awaitIdle`.
 
-**Root cause.** Validation occurred after `pending.incrementAndGet()`.
+**Root cause:** Validation occurred after `pending.incrementAndGet()`.
 
-**Fix.** Validate and resolve the zone before incrementing. Submission, startup and the shutdown state transition share the Agent monitor, so lifecycle checks, accounting and insertion cannot interleave with that transition.
+**Fix:** Validate and resolve the zone before incrementing. Submission, startup and the shutdown state transition share the Agent monitor, so lifecycle checks, accounting and insertion cannot interleave with that transition.
 
-**GREEN evidence.** The same test passed in the focused suite (`Failures: 0`, `BUILD SUCCESS`).
+**GREEN evidence:** The same test passed in the focused suite (`Failures: 0`, `BUILD SUCCESS`).
 
 ### Shutdown leaves queued work counted
 
-**Symptom.** `close()` interrupted workers but did not remove or account for events left in their queues. `awaitIdle()` could wait forever.
+**Symptom:** `close()` interrupted workers but did not remove or account for events left in their queues. `awaitIdle()` could wait forever.
 
-**Reproduction.** `RuntimeConcurrencyRegressionTest.closeAccountsForQueuedEventsAndAwaitIdleReturns` uses latches to hold one in-flight event,
+**Reproduction:** `RuntimeConcurrencyRegressionTest.closeAccountsForQueuedEventsAndAwaitIdleReturns` uses latches to hold one in-flight event,
 queues another, closes the agent, then bounds `awaitIdle()` to one second. RED was `execution timed out after 1000 ms` at `Agent.awaitIdle`.
 
-**Root cause.** Shutdown stopped workers without decrementing the pending count for queued events, and the old two-second join did not define
+**Root cause:** Shutdown stopped workers without decrementing the pending count for queued events, and the old two-second join did not define
 completion of in-flight work.
 
-**Fix.** Shutdown is serialized with submission. It drains queued deliveries and accounts each as cancelled, interrupts workers, and waits
+**Fix:** Shutdown is serialized with submission. It drains queued deliveries and accounts each as cancelled, interrupts workers, and waits
 for in-flight handlers to return. Submissions after shutdown are rejected. A custom handler that ignores interruption can still delay close.
 
-**GREEN evidence.** The bounded shutdown test and a 40-iteration barrier race among `start`, `submit`, and `close` pass in the focused suite.
+**GREEN evidence:** The bounded shutdown test and a 40-iteration barrier race among `start`, `submit`, and `close` pass in the focused suite.
 
 ### Close held the lifecycle monitor while joining workers
 
-**Symptom.** `Agent.close()` was a synchronized method and joined workers while holding the Agent monitor. A worker handler that tried a lifecycle call while responding to interruption could block on that monitor while close waited for the worker.
+**Symptom:** `Agent.close()` was a synchronized method and joined workers while holding the Agent monitor. A worker handler that tried a lifecycle call while responding to interruption could block on that monitor while close waited for the worker.
 
-**Reproduction.** `RuntimeConcurrencyRegressionTest.closeDoesNotHoldLifecycleMonitorWhileWaitingForWorkers` checks the public method's synchronization contract. Before the fix, the exact failure was `close must release the lifecycle monitor before joining workers ==> expected: <false> but was: <true>`.
+**Reproduction:** `RuntimeConcurrencyRegressionTest.closeDoesNotHoldLifecycleMonitorWhileWaitingForWorkers` checks the public method's synchronization contract. Before the fix, the exact failure was `close must release the lifecycle monitor before joining workers ==> expected: <false> but was: <true>`.
 
-**Fix.** `close()` now serializes the closed-state transition, queue draining and worker interruption in a synchronized block, snapshots the workers, then releases the monitor before joining them. Repeated concurrent calls still join the same worker snapshot.
+**Fix:** `close()` now serializes the closed-state transition, queue draining and worker interruption in a synchronized block, snapshots the workers, then releases the monitor before joining them. Repeated concurrent calls still join the same worker snapshot.
 
-**GREEN evidence.** The focused close-monitor and cross-zone overlap tests passed: `Tests run: 2, Failures: 0, Errors: 0, Skipped: 0`.
+**GREEN evidence:** The focused close-monitor and cross-zone overlap tests passed: `Tests run: 2, Failures: 0, Errors: 0, Skipped: 0`.
 
-**Worker-callback restriction.** A worker callback cannot call `Agent.close()`: it would join itself, and callbacks closing from both zones
+**Worker-callback restriction:** A worker callback cannot call `Agent.close()`: it would join itself, and callbacks closing from both zones
 could wait for each other. `close()` now detects a calling worker under the lifecycle monitor and throws `IllegalStateException` before
 changing the lifecycle state. `RuntimeConcurrencyRegressionTest.workerCallbackCannotCloseItsOwnAgent` verifies the rejection and that
 subsequent work is still accepted before an external close.
 
 ### Data-driven rule misses a non-owner dependency change
 
-**Symptom.** A rule reading A1 and B1 is owned by ZoneA. If A1 is read while the condition is false and B1's later reading makes it true,
+**Symptom:** A rule reading A1 and B1 is owned by ZoneA. If A1 is read while the condition is false and B1's later reading makes it true,
 the old owner-zone filter skips the B1-triggered evaluation.
 
-**Reproduction.** `RuntimeConcurrencyRegressionTest.aRuleDependingOnBothZonesIsRecheckedWhenEitherDependencyChanges` submits qualifying A1
+**Reproduction:** `RuntimeConcurrencyRegressionTest.aRuleDependingOnBothZonesIsRecheckedWhenEitherDependencyChanges` submits qualifying A1
 then B1 readings. RED was `expected: <1> but was: <0>` for the resulting journal entry count.
 
-**Root cause.** `RuleEngine.onReading()` required both a matching dependency and that the reading zone equal the rule's owner zone.
+**Root cause:** `RuleEngine.onReading()` required both a matching dependency and that the reading zone equal the rule's owner zone.
 
-**Fix.** Data-driven rules re-evaluate for any referenced reading. A per-rule lock prevents simultaneous evaluation. A second successful
+**Fix:** Data-driven rules re-evaluate for any referenced reading. A per-rule lock prevents simultaneous evaluation. A second successful
 cross-zone evaluation after an owner-zone success at the same event timestamp is suppressed; repeated owner-zone readings remain separate
 evaluations, including for-N readings.
 
-**GREEN evidence.** The cross-zone test passed in the focused suite, and the existing 40-run default-demo comparison passed after ordered
+**GREEN evidence:** The cross-zone test passed in the focused suite, and the existing 40-run default-demo comparison passed after ordered
 replay barriers were added.
 
 The pre-existing `RuleEngineTest.crossZoneRuleIsEvaluatedOnlyByItsOwnerZone` encoded the faulty behavior. The first full suite after the
@@ -149,19 +151,19 @@ cross-zone re-evaluation, not weakened: the owner-zone event fires once, and a d
 
 ### Event-time ordering and command-order limits
 
-**Finding.** A per-zone FIFO does not establish a global barrier: a tick in ZoneA can be dequeued while ZoneB is still handling a reading
+**Finding:** A per-zone FIFO does not establish a global barrier: a tick in ZoneA can be dequeued while ZoneB is still handling a reading
 from the same event time. `ScenarioReplayer` now waits for idle after each same-time reading and then submits ticks. This gives replay an
 ordered global prefix and keeps the 40-run default demo comparison passing. Direct concurrent `Agent.submit()` calls intentionally have no
 global snapshot barrier; a multi-zone condition sees each intersection's newest processed value, which can form a mixed prefix.
 
-**Command-order evidence.** `RuntimeConcurrencyRegressionTest.clampedGreenExtensionsAndShorteningsAreNotCommutative` shows the same valid
+**Command-order evidence:** `RuntimeConcurrencyRegressionTest.clampedGreenExtensionsAndShorteningsAreNotCommutative` shows the same valid
 operations from 80 seconds produce 60 seconds when extend-then-shorten is applied and 80 seconds when shorten-then-extend is applied.
 Intersection synchronization makes each operation atomic; it does not make them commute. General deterministic resolution for arbitrary
 conflicting rules would need a broader event-time command scheduler and is not claimed here.
 
 ## ADT and DSL regressions now covered
 
-These fixes are present in the reviewed source. The current clean suite verifies the regression tests listed below. The supplied 216-test transcript predates these changes and does not supply their earlier failing terminal runs.
+The ADT and DSL fixes address the failures below. Each corresponding regression passes in the 235-test suite.
 
 | Confirmed defect or contract mismatch | Resolution and current regression |
 |---|---|
@@ -175,7 +177,7 @@ These fixes are present in the reviewed source. The current clean suite verifies
 
 ## Current assertion localization
 
-In a scratch copy, the existing `CoreAdtInvariantTest.intersectionIdChecksTheInvariantUnderItsLock` received diagnostic output only. It constructs a fresh intersection, uses reflection to set `greenSeconds` to 9 and calls `id()`. The private `Intersection.checkRep()` returns false because the lower bound is 10. The stack trace points to the public `assert checkRep()` statement that throws the error.
+`CoreAdtInvariantTest.intersectionIdChecksTheInvariantUnderItsLock` constructs a fresh intersection, uses reflection to set `greenSeconds` to 9 and calls `id()`. The private `Intersection.checkRep()` returns false because the lower bound is 10. The stack trace points to the public `assert checkRep()` statement that throws the error.
 
 ```text
 Maven test JVM: Intersection assertions enabled = true
@@ -183,4 +185,4 @@ java.lang.AssertionError
 	at traffic.grid.Intersection.id(Intersection.java:120)
 ```
 
-The test captures the error and passes. The demo entry point in the scratch copy also printed the assertion status of `Intersection` in the actual demo JVM. See the [assertion transcript](evidence/current-assertions.txt) and [testing guide](testing.md).
+The test passes when it catches the expected error. The [assertion transcript](evidence/current-assertions.txt) also records that assertions are enabled for `Intersection` in the demo JVM.

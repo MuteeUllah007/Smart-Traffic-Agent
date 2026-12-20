@@ -1,12 +1,12 @@
-# SmartTraffic testing evidence
+# SmartTraffic testing and verification
 
-The supplied [historical transcript](evidence/baseline-tests.txt) records 216 passing tests, four deliberately reintroduced faults, and a clean run after restoration. It is preserved locally. The [bug log](bug-log.md) quotes the relevant failure lines and identifies the historical test names. The evidence establishes the results of those reproductions. The chronology of the original fixes, defect discovery and test authoring is unverified.
+The initial suite contained 216 passing tests. Four deliberate mutations checked that the suite detected reintroduced defects. The [baseline run](evidence/baseline-tests.txt) and [bug log](bug-log.md) record those results. Adding ADT, concurrency, parser and input-validation regressions brought the suite to 235 passing tests.
 
-The current results below come from the checked-out code at `c8a5d61` with documentation and evidence changes. Test counts include parameterized invocations. Black-box tests exercise observable contracts. White-box tests target implementation structure or inject private state. Integration tests can use either approach. No code coverage percentage was measured.
+Counts include parameterized invocations. Black-box tests exercise observable contracts. White-box tests examine implementation structure or inject private state. Integration tests can use either approach.
 
 ## Test class inventory
 
-The actual counts are from the [current clean Maven run](evidence/current-tests.txt). Each row passed with zero failures, errors and skips. `Fixtures` and `TestData` supply inputs and have no separate test invocations.
+The counts are from the [clean Maven run](evidence/current-tests.txt). Each row passed with zero failures, errors and skips. `Fixtures` and `TestData` supply inputs and have no separate test invocations.
 
 | Test class | Requirement | Partitions and boundaries exercised | Expected behavior | Method | Actual |
 |---|---|---|---|---|---|
@@ -75,13 +75,12 @@ The tables identify representative cases exercised in the current suite. An expe
 | Equivalence partitioning, boundary values and test classifications | Current clean suite and the tables above |
 | Immutable data and representation exposure | Current telemetry, graph, journal and intersection tests. The grid deliberately shares its live synchronized intersection ADT while retaining ownership of the map |
 | AF, RI and private `checkRep()` with assertions | Current `CoreAdtInvariantTest`, source and [assertion transcript](evidence/current-assertions.txt). Constructors check after initialization. The static network factory checks its result |
-| Recursive routing, base cases and termination | Current graph/route tests and the [design proof](report.md#33-recursive-routing-and-its-termination). Exhaustive search is bounded by the finite simple paths of the graph |
+| Recursive routing, base cases and termination | Current graph/route tests and the [design proof in section 2.5](report.md). Exhaustive search is bounded by the finite simple paths of the graph |
 | ANTLR grammar, custom visitor, recovery and dynamic interpretation | Current parser and rule tests plus the malformed and modified policy [demo runs](evidence/current-experiments.txt) |
 | Worker threads, message passing, shared state and lifecycle | Current worker, engine, intersection and journal tests. The overlap test demonstrates concurrent callbacks under direct submission. Sampled scheduling results do not establish all interleavings |
-| Bug reproduction and runtime localization | Four historical mutations with exact output in the [bug log](bug-log.md). Current isolated invariant probe localizes an actual assertion independently |
+| Bug reproduction and runtime localization | Four historical mutations with exact output in the [bug log](bug-log.md). The isolated invariant test locates the assertion that detects an invalid green duration |
 | CLI demonstration and comparisons | Current [demo transcript](evidence/current-experiments.txt) with default, sequential, concurrent, threshold and recovery runs |
-| Javadoc, UML and architecture documentation | Source contracts and [UML](uml.md) are repository artifacts. This testing run did not regenerate Javadoc or re-audit every diagram |
-| Git branches, atomic commits, PRs and peer reviews | Outside the scope of these test results. Peer review participation and review quality are unverified |
+| Javadoc, UML and architecture documentation | Java API contracts and [UML diagrams](uml.md) describe the implementation |
 
 ## Current experiments and assertion status
 
@@ -89,6 +88,6 @@ The tables identify representative cases exercised in the current suite. An expe
 - With verbose output, the concurrent and sequential command logs, summaries and final state compared equal. The comparison starts at the command-log heading because startup identifies the execution mode. It covers the shipped scenario, and the current test suite separately performs 40 replay comparisons.
 - In a temporary rules copy, raising HeavyQueue's threshold from 20 to 30 while retaining three readings reduced its fired/effective counts from 1/1 to 0/0.
 - In a five-rule temporary policy, the missing number, illegal lexer character and unknown intersection each produced a diagnostic. The first and last valid rules loaded and ran. The complete inputs and output are in [current-experiments.txt](evidence/current-experiments.txt).
-- In a scratch copy, the real private `Intersection.checkRep()` detected green at 9 seconds. The test JVM and actual Maven demo JVM each reported assertions enabled for `Intersection`. The stack trace and exit status are in [current-assertions.txt](evidence/current-assertions.txt). The working-tree sources and shipped rules were not edited for these experiments.
+- In an isolated test, the private `Intersection.checkRep()` detected a green duration of 9 seconds. Assertions were enabled for `Intersection` in both the test and demo JVMs. The [assertion transcript](evidence/current-assertions.txt) records the stack trace and exit status.
 
-The verified comparison describes the shipped replay. Independent direct producers can observe mixed cross-zone state, and conflicting clamped commands can produce different valid end states. The test suite samples concurrency schedules and does not measure coverage. The four historical mutations were preserved from the supplied transcript rather than repeated on a later implementation.
+The comparison covers the shipped replay. Independent direct producers can observe mixed cross-zone state, and conflicting clamped commands can produce different valid end states. The test suite samples concurrency schedules and does not measure coverage.

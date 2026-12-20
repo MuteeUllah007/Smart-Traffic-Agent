@@ -33,7 +33,7 @@ The city layout defines where rules can read data and act. The policy defines wh
 1. Create a `RoadNetwork` and a `SystemGrid` with a start time. `RoadNetwork.defaultCity()` provides six intersections across `ZoneA` and `ZoneB`.
 2. Pass the text of [the policy file](../rules/traffic.rules) and `network.nodes()` to `PolicyParser.parse()`. Maven generates the lexer, parser, and visitor from [the ANTLR grammar](../src/main/antlr4/traffic/dsl/gen/TrafficPolicy.g4). `PolicyBuilder` turns the parse tree into `Rule`, `Expr`, and `Command` objects.
 3. Check the returned `ParseResult`. It can contain valid rules alongside errors, such as duplicate rule names or unknown intersections. For a complete policy load, check `ok()` before constructing the `RuleEngine` with the rules, grid, `EventJournal`, and time zone.
-4. Drive the engine through `onReading()` and `onTick()`. The [Maven configuration](../pom.xml) references a demo runner (`traffic.engine.Main`) and `scenarios/demo.csv`. Both are absent from the repository, so a caller currently supplies the input loop.
+4. Run `mvn -q compile exec:exec` to start `traffic.engine.Main` with [the demonstration scenario](../scenarios/demo.csv). The replayer submits readings and ticks through the agent. The sequential mode invokes the engine directly.
 
 ## UML class diagram
 
@@ -97,10 +97,10 @@ sequenceDiagram
         Caller->>Engine: onReading(reading)
         Engine->>Grid: ingest(reading)
         Grid->>Junction: record(reading)
-        Note over Engine: Select data-driven rules owned by the reading's zone<br/>whose conditions reference the reading's intersection
+        Note over Engine: Select data-driven rules whose conditions reference this intersection
     else Zone clock tick
         Caller->>Engine: onTick(now, zoneName)
-        Note over Engine: Select time-driven rules owned by the supplied zone
+        Note over Engine: Select time-driven rules owned by zoneName
     end
 
     loop Each selected rule in policy order
@@ -125,7 +125,7 @@ sequenceDiagram
 
 - **Reading rules.** `HeavyQueue` extends `A1` green time by 15 seconds when each of the last three readings reports a total queue over 20. The third qualifying reading can trigger the first command, and later readings can trigger it again while the condition holds.
 - **Clock rules.** Any condition containing `silence(...)` or a time window is evaluated on ticks. Time windows use the engine's time zone and can cross midnight. `onTick(now)` visits all zones in order, applying the same logic as the per-zone overload.
-- **Cross-zone rules.** A rule belongs to the zone of the alphabetically first intersection in its condition. If the condition names none, ownership comes from the first intersection named by an action, with the first zone as the fallback. `Spillover` reads both `A1` and `B1`, but only readings from `A1` trigger it. When it runs, it uses the latest `B1` data processed so far.
+- **Cross-zone rules.** A rule belongs to the zone of the alphabetically first intersection in its condition. If the condition names none, ownership comes from the first intersection named by an action, with the first zone as the fallback. `Spillover` reads both `A1` and `B1`. A reading from either intersection can trigger it. The engine suppresses a same-time non-owner trigger after the owner fires, and the condition reads the latest processed values.
 
 ## UML state diagram
 
