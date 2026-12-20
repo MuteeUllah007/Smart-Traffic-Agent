@@ -118,6 +118,8 @@ class RoadNetworkAndRouteTest {
         assertThrows(IllegalArgumentException.class, () -> route(city, "A1", "Z9"));
         assertThrows(NullPointerException.class, () -> RouteFinder.shortestRoute(null, "A1", "A2", Set.of()));
         assertThrows(NullPointerException.class, () -> RouteFinder.shortestRoute(city, "A1", "A2", null));
+        assertThrows(NullPointerException.class, () -> RouteFinder.shortestRoute(city, null, "A2", Set.of()));
+        assertThrows(NullPointerException.class, () -> RouteFinder.shortestRoute(city, "A1", null, Set.of()));
     }
 
     @Test

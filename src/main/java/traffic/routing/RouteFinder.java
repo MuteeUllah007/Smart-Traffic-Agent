@@ -48,6 +48,8 @@ public final class RouteFinder {
     public static Optional<List<String>> shortestRoute(RoadNetwork network, String from, String to,
                                                        Set<String> blocked) {
         Objects.requireNonNull(network, "network");
+        Objects.requireNonNull(from, "from");
+        Objects.requireNonNull(to, "to");
         Objects.requireNonNull(blocked, "blocked");
         if (!network.contains(from)) {
             throw new IllegalArgumentException("unknown intersection " + from);

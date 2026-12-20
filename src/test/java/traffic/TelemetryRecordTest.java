@@ -8,6 +8,7 @@ import traffic.model.TelemetryRecord;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,6 +67,14 @@ class TelemetryRecordTest {
     void laneQueueBoundariesAccepted() {
         assertEquals(0, make("A1", List.of(0), 10, T).queueLength());
         assertEquals(10_000, make("A1", List.of(10_000), 10, T).queueLength());
+    }
+
+    @Test
+    void totalQueueMustFitItsIntegerRepresentation() {
+        assertEquals(2_147_480_000,
+                make("A1", Collections.nCopies(214_748, 10_000), 10, T).queueLength());
+        assertThrows(IllegalArgumentException.class,
+                () -> make("A1", Collections.nCopies(214_749, 10_000), 10, T));
     }
 
     @ParameterizedTest
