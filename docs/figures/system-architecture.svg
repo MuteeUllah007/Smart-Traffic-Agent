@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 670 225" role="img">
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L7 4 L0 8 Z" fill="black"/></marker></defs>
+<rect width="670" height="225" fill="white"/>
+<g fill="none" stroke="black" stroke-width="1.25" marker-end="url(#arrow)">
+<path d="M140 40 H164"/>
+<path d="M302 40 H327"/>
+<path d="M471 40 H586 V104"/>
+<path d="M140 126 H164"/>
+<path d="M302 126 H327"/>
+<path d="M471 126 H514"/>
+<path d="M538 148 V162 H397 V174"/>
+<path d="M586 148 V174"/>
+</g><g font-family="Liberation Serif, serif" font-size="17" text-anchor="middle">
+<rect x="12" y="18" width="128" height="44" fill="#f6f6f6" stroke="black"/>
+<text x="76.0" y="45.0">TrafficPolicy file</text>
+<rect x="164" y="18" width="138" height="44" fill="#f6f6f6" stroke="black"/>
+<text x="233.0" y="45.0">PolicyParser</text>
+<rect x="327" y="18" width="144" height="44" fill="#f6f6f6" stroke="black"/>
+<text x="399.0" y="45.0">Immutable rules</text>
+<rect x="12" y="104" width="128" height="44" fill="#f6f6f6" stroke="black"/>
+<text x="76.0" y="131.0">Scenario CSV</text>
+<rect x="164" y="104" width="138" height="44" fill="#f6f6f6" stroke="black"/>
+<text x="233.0" y="131.0">ScenarioReplayer</text>
+<rect x="327" y="104" width="144" height="44" fill="#f6f6f6" stroke="black"/>
+<text x="399.0" y="122.0">Agent and</text>
+<text x="399.0" y="140.0">zone workers</text>
+<rect x="514" y="104" width="144" height="44" fill="#f6f6f6" stroke="black"/>
+<text x="586.0" y="131.0">RuleEngine</text>
+<rect x="325" y="174" width="146" height="38" fill="#f6f6f6" stroke="black"/>
+<text x="398.0" y="198.0">SystemGrid</text>
+<rect x="514" y="174" width="144" height="38" fill="#f6f6f6" stroke="black"/>
+<text x="586.0" y="198.0">EventJournal</text>
+</g></svg>

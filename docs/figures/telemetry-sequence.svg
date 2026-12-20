@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 770 393" role="img" aria-label="Telemetry processing sequence">
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="black"/></marker></defs>
+<rect width="770" height="393" fill="white"/>
+<g font-family="Liberation Serif, serif" font-size="15" text-anchor="middle" fill="black">
+<path d="M51 44 V380" stroke="#555" stroke-dasharray="5 4"/>
+<rect x="6" y="12" width="90" height="32" fill="#eee" stroke="black"/>
+<text x="51" y="33">Producer</text>
+<path d="M156 44 V380" stroke="#555" stroke-dasharray="5 4"/>
+<rect x="111" y="12" width="90" height="32" fill="#eee" stroke="black"/>
+<text x="156" y="33">Agent</text>
+<path d="M263 44 V380" stroke="#555" stroke-dasharray="5 4"/>
+<rect x="218" y="12" width="90" height="32" fill="#eee" stroke="black"/>
+<text x="263" y="33">Zone inbox</text>
+<path d="M373 44 V380" stroke="#555" stroke-dasharray="5 4"/>
+<rect x="328" y="12" width="90" height="32" fill="#eee" stroke="black"/>
+<text x="373" y="33">Zone worker</text>
+<path d="M492 44 V380" stroke="#555" stroke-dasharray="5 4"/>
+<rect x="447" y="12" width="90" height="32" fill="#eee" stroke="black"/>
+<text x="492" y="33">RuleEngine</text>
+<path d="M607 44 V380" stroke="#555" stroke-dasharray="5 4"/>
+<rect x="562" y="12" width="90" height="32" fill="#eee" stroke="black"/>
+<text x="607" y="33">SystemGrid</text>
+<path d="M715 44 V380" stroke="#555" stroke-dasharray="5 4"/>
+<rect x="670" y="12" width="90" height="32" fill="#eee" stroke="black"/>
+<text x="715" y="33">EventJournal</text>
+<path d="M51 75 H156" stroke="black" marker-end="url(#arrow)"/>
+<text x="103.5" y="70">submit(Reading)</text>
+<path d="M156 104 H263" stroke="black" marker-end="url(#arrow)"/>
+<text x="209.5" y="99">add(event) after pending++</text>
+<path d="M373 133 H263" stroke="black" marker-end="url(#arrow)"/>
+<text x="318.0" y="128">take()</text>
+<path d="M263 162 H373" stroke="black" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<text x="318.0" y="157">Reading</text>
+<path d="M373 191 H492" stroke="black" marker-end="url(#arrow)"/>
+<text x="432.5" y="186">handler → onReading(record)</text>
+<path d="M492 220 H607" stroke="black" marker-end="url(#arrow)"/>
+<text x="549.5" y="215">ingest(record)</text>
+<path d="M492 241 h25 v16 h-25" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<text x="582" y="252">evaluate eligible rule</text>
+<path d="M492 278 H607" stroke="black" marker-end="url(#arrow)"/>
+<text x="549.5" y="273">apply(command)</text>
+<path d="M607 307 H492" stroke="black" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<text x="549.5" y="302">Outcome</text>
+<path d="M492 336 H715" stroke="black" marker-end="url(#arrow)"/>
+<text x="603.5" y="331">append(EventLog)</text>
+<path d="M373 365 H156" stroke="black" marker-end="url(#arrow)"/>
+<text x="264.5" y="360">afterEvent → eventDone()</text>
+</g>
+</svg>
