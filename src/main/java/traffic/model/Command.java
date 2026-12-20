@@ -10,22 +10,30 @@ import java.util.Objects;
  * {@code then} part of a rule) and the <i>commands that are issued and logged</i> when the
  * rule fires.
  *
- * <p>Design rule (mirrors "the app informs, the admin decides" from the web project): there is
+ * <p>Generated record accessors expose immutable scalar/string/enum components; generated record methods follow Java's
+ * record contracts. Each canonical constructor validates its components. Design rule: there is
  * deliberately no command that can override a safety limit; all green-time changes are applied
  * through {@code Intersection}, which clamps them into its legal range.
  */
 public sealed interface Command {
 
-    /** @return a short human-readable form, e.g. {@code extendGreen(A1, 15)}; never null */
+    /** Requires: this command is valid. Effects: none.
+     * @return a short human-readable form, e.g. {@code extendGreen(A1, 15)}; never null
+     */
     String describe();
 
-    /** @return the ids of the intersections this command refers to, in argument order; unmodifiable, may be empty */
+    /** Requires: this command is valid. Effects: none; returns an immutable list.
+     * @return referenced intersection ids in argument order; may be empty
+     */
     List<String> intersectionIds();
 
-    /** Keep the green phase of an intersection longer. Requires non-blank id and seconds &gt; 0. */
+    /** Keep the green phase longer. Requires: non-blank id and seconds &gt; 0. Effects: stores immutable values.
+     * @param intersectionId target id
+     * @param seconds positive requested increase
+     */
     record ExtendGreen(String intersectionId, int seconds) implements Command {
         /**
-         * Requires: {@code intersectionId} non-blank and {@code seconds > 0}.
+         * Requires: {@code intersectionId} non-blank and {@code seconds > 0}. Effects: stores immutable values.
          *
          * @param intersectionId the intersectionId
          * @param seconds the seconds
@@ -36,14 +44,19 @@ public sealed interface Command {
             Checks.id(intersectionId, "intersectionId");
             Checks.positive(seconds, "seconds");
         }
+        /** {@inheritDoc} */
         @Override public String describe() { return "extendGreen(" + intersectionId + ", " + seconds + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(intersectionId); }
     }
 
-    /** Shorten the green phase of an intersection. Requires non-blank id and seconds &gt; 0. */
+    /** Shorten the green phase. Requires: non-blank id and seconds &gt; 0. Effects: stores immutable values.
+     * @param intersectionId target id
+     * @param seconds positive requested decrease
+     */
     record ShortenGreen(String intersectionId, int seconds) implements Command {
         /**
-         * Requires: {@code intersectionId} non-blank and {@code seconds > 0}.
+         * Requires: {@code intersectionId} non-blank and {@code seconds > 0}. Effects: stores immutable values.
          *
          * @param intersectionId the intersectionId
          * @param seconds the seconds
@@ -54,14 +67,19 @@ public sealed interface Command {
             Checks.id(intersectionId, "intersectionId");
             Checks.positive(seconds, "seconds");
         }
+        /** {@inheritDoc} */
         @Override public String describe() { return "shortenGreen(" + intersectionId + ", " + seconds + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(intersectionId); }
     }
 
-    /** Give priority along the shortest clear route from {@code from} to {@code to}. */
+    /** Give priority along a shortest clear route.
+     * @param from route start id
+     * @param to route destination id
+     */
     record ClearRoute(String from, String to) implements Command {
         /**
-         * Requires: {@code from} and {@code to} non-blank.
+         * Requires: {@code from} and {@code to} non-blank. Effects: stores immutable ids.
          *
          * @param from the from
          * @param to the to
@@ -72,14 +90,19 @@ public sealed interface Command {
             Checks.id(from, "from");
             Checks.id(to, "to");
         }
+        /** {@inheritDoc} */
         @Override public String describe() { return "clearRoute(" + from + ", " + to + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(from, to); }
     }
 
-    /** Advise a detour from {@code from} to {@code to} that avoids blocked intersections. */
+    /** Advise a detour that avoids blocked intersections.
+     * @param from route start id
+     * @param to route destination id
+     */
     record Reroute(String from, String to) implements Command {
         /**
-         * Requires: {@code from} and {@code to} non-blank.
+         * Requires: {@code from} and {@code to} non-blank. Effects: stores immutable ids.
          *
          * @param from the from
          * @param to the to
@@ -90,28 +113,37 @@ public sealed interface Command {
             Checks.id(from, "from");
             Checks.id(to, "to");
         }
+        /** {@inheritDoc} */
         @Override public String describe() { return "reroute(" + from + ", " + to + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(from, to); }
     }
 
-    /** Mark an intersection as degraded (its sensor went silent) so it runs fixed timing. */
+    /** Mark an intersection as degraded so it runs fixed timing.
+     * @param intersectionId target id
+     */
     record MarkDegraded(String intersectionId) implements Command {
         /**
-         * Requires: {@code intersectionId} non-blank.
+         * Requires: {@code intersectionId} non-blank. Effects: stores the immutable id.
          *
          * @param intersectionId the intersectionId
          * @throws NullPointerException     if it is null
          * @throws IllegalArgumentException if it is blank
          */
         public MarkDegraded { Checks.id(intersectionId, "intersectionId"); }
+        /** {@inheritDoc} */
         @Override public String describe() { return "markDegraded(" + intersectionId + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(intersectionId); }
     }
 
-    /** Switch an intersection to a signal cycle. */
+    /** Switch an intersection to a signal cycle.
+     * @param intersectionId target id
+     * @param cycle requested cycle
+     */
     record UseCycle(String intersectionId, Cycle cycle) implements Command {
         /**
-         * Requires: {@code intersectionId} non-blank and {@code cycle} non-null.
+         * Requires: {@code intersectionId} non-blank and {@code cycle} non-null. Effects: stores immutable values.
          *
          * @param intersectionId the intersectionId
          * @param cycle the cycle
@@ -122,63 +154,81 @@ public sealed interface Command {
             Checks.id(intersectionId, "intersectionId");
             Objects.requireNonNull(cycle, "cycle");
         }
+        /** {@inheritDoc} */
         @Override public String describe() { return "useCycle(" + intersectionId + ", " + cycle.name().toLowerCase() + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(intersectionId); }
     }
 
-    /** Add a pedestrian walk phase at an intersection. */
+    /** Add a pedestrian walk phase.
+     * @param intersectionId target id
+     */
     record AddWalkPhase(String intersectionId) implements Command {
         /**
-         * Requires: {@code intersectionId} non-blank.
+         * Requires: {@code intersectionId} non-blank. Effects: stores the immutable id.
          *
          * @param intersectionId the intersectionId
          * @throws NullPointerException     if it is null
          * @throws IllegalArgumentException if it is blank
          */
         public AddWalkPhase { Checks.id(intersectionId, "intersectionId"); }
+        /** {@inheritDoc} */
         @Override public String describe() { return "addWalkPhase(" + intersectionId + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(intersectionId); }
     }
 
-    /** Put an intersection into flashing-yellow mode. */
+    /** Put an intersection into flashing-yellow mode.
+     * @param intersectionId target id
+     */
     record FlashingYellow(String intersectionId) implements Command {
         /**
-         * Requires: {@code intersectionId} non-blank.
+         * Requires: {@code intersectionId} non-blank. Effects: stores the immutable id.
          *
          * @param intersectionId the intersectionId
          * @throws NullPointerException     if it is null
          * @throws IllegalArgumentException if it is blank
          */
         public FlashingYellow { Checks.id(intersectionId, "intersectionId"); }
+        /** {@inheritDoc} */
         @Override public String describe() { return "flashingYellow(" + intersectionId + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(intersectionId); }
     }
 
-    /** Return an intersection from flashing-yellow to normal operation. */
+    /** Return an intersection to normal operation.
+     * @param intersectionId target id
+     */
     record Resume(String intersectionId) implements Command {
         /**
-         * Requires: {@code intersectionId} non-blank.
+         * Requires: {@code intersectionId} non-blank. Effects: stores the immutable id.
          *
          * @param intersectionId the intersectionId
          * @throws NullPointerException     if it is null
          * @throws IllegalArgumentException if it is blank
          */
         public Resume { Checks.id(intersectionId, "intersectionId"); }
+        /** {@inheritDoc} */
         @Override public String describe() { return "resume(" + intersectionId + ")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(intersectionId); }
     }
 
-    /** Raise an alert for the operators. Requires a non-blank message. */
+    /** Raise an alert for the operators. Requires: a non-blank message. Effects: stores immutable text.
+     * @param message alert text
+     */
     record Alert(String message) implements Command {
         /**
-         * Requires: {@code message} non-blank.
+         * Requires: {@code message} non-blank. Effects: stores immutable text.
          *
          * @param message the message
          * @throws NullPointerException     if it is null
          * @throws IllegalArgumentException if it is blank
          */
         public Alert { Checks.id(message, "message"); }
+        /** {@inheritDoc} */
         @Override public String describe() { return "alert(\"" + message + "\")"; }
+        /** {@inheritDoc} */
         @Override public List<String> intersectionIds() { return List.of(); }
     }
 }

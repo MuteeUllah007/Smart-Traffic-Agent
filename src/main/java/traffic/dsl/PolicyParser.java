@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.HashSet;
 
 /**
  * Front door of the little language: text in, {@link ParseResult} out. It never throws for bad input.
@@ -33,8 +34,8 @@ public final class PolicyParser {
     /**
      * Parses rules text.
      *
-     * <p>Requires: {@code source} non-null. Effects: returns every rule of {@code source} that is free of
-     * syntax and semantic errors, plus one message per problem. Never throws for malformed rules text.
+     * <p>Requires: {@code source} non-null; a null known-id set disables intersection validation. Effects: returns every
+     * rule free of syntax and semantic errors plus diagnostics; any rule span containing a lexer error is excluded.
      *
      * @param source             the text of a rules file
      * @param knownIntersections the intersection ids rules may mention, or {@code null} to skip that check
@@ -43,7 +44,8 @@ public final class PolicyParser {
      */
     public static ParseResult parse(String source, Set<String> knownIntersections) {
         List<String> errors = new ArrayList<>();
-        ErrorCollector collector = new ErrorCollector(errors);
+        Set<Integer> lexerErrorOffsets = new HashSet<>();
+        ErrorCollector collector = new ErrorCollector(errors, lexerErrorOffsets);
 
         TrafficPolicyLexer lexer = new TrafficPolicyLexer(CharStreams.fromString(source));
         lexer.removeErrorListeners();
@@ -58,7 +60,7 @@ public final class PolicyParser {
         List<Rule> rules = new ArrayList<>();
         Map<String, Integer> firstLine = new HashMap<>();
         for (TrafficPolicyParser.RuleDefContext ctx : tree.ruleDef()) {
-            if (!isClean(ctx)) {
+            if (!isClean(ctx) || containsLexerError(ctx, lexerErrorOffsets)) {
                 continue;                                   // its syntax error was already reported
             }
             int line = ctx.getStart().getLine();
@@ -87,7 +89,8 @@ public final class PolicyParser {
     }
 
     /**
-     * Parses without checking intersection ids.
+     * Parses without checking intersection ids. Requires: {@code source} non-null. Effects: returns valid rules and diagnostics;
+     * rule order is preserved and returned collections are immutable.
      *
      * @param source the text of a rules file
      * @return the valid rules and the problems found
@@ -121,18 +124,45 @@ public final class PolicyParser {
         return true;
     }
 
+    /** True iff a lexer error's source offset lies within this rule's token span. */
+    private static boolean containsLexerError(TrafficPolicyParser.RuleDefContext rule, Set<Integer> offsets) {
+        if (rule.getStart() == null || rule.getStop() == null) return false;
+        int start = rule.getStart().getStartIndex();
+        int stop = rule.getStop().getStopIndex();
+        for (int offset : offsets) {
+            if (offset >= start && offset <= stop) return true;
+        }
+        return false;
+    }
+
     /** Collects ANTLR syntax errors into a list instead of printing them. */
     private static final class ErrorCollector extends BaseErrorListener {
         private final List<String> errors;
+        private final Set<Integer> lexerErrorOffsets;
 
-        ErrorCollector(List<String> errors) {
+        ErrorCollector(List<String> errors, Set<Integer> lexerErrorOffsets) {
             this.errors = errors;
+            this.lexerErrorOffsets = lexerErrorOffsets;
         }
 
         @Override
+        /**
+         * Collects an ANTLR diagnostic and, for lexer failures, records the offending source offset.
+         * Requires: the recognizer and error list are initialized; the source coordinates are valid.
+         * Effects: appends a line-and-column diagnostic and may mark a rule span invalid.
+         * @param recognizer lexer or parser reporting the error
+         * @param offendingSymbol offending token, if supplied
+         * @param line one-based source line
+         * @param charPositionInLine zero-based column
+         * @param msg ANTLR diagnostic text
+         * @param e recognition exception, if supplied
+         */
         public void syntaxError(Recognizer<?, ?> recognizer, Object offendingSymbol, int line,
                                 int charPositionInLine, String msg, RecognitionException e) {
             errors.add("line " + line + ":" + charPositionInLine + " syntax error: " + msg);
+            if (recognizer instanceof TrafficPolicyLexer lexer) {
+                lexerErrorOffsets.add(lexer.getCharIndex());
+            }
         }
     }
 }

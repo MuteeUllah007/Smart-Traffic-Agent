@@ -11,7 +11,9 @@ import traffic.dsl.Metric;
 import traffic.dsl.ParseResult;
 import traffic.dsl.PolicyParser;
 import traffic.dsl.Rule;
+import traffic.dsl.GridContext;
 import traffic.grid.RoadNetwork;
+import traffic.grid.SystemGrid;
 import traffic.model.Command;
 import traffic.model.Cycle;
 
@@ -35,6 +37,17 @@ class PolicyParserTest {
         assertTrue(r.ok(), "unexpected errors: " + r.errors());
         assertEquals(1, r.rules().size());
         return r.rules().get(0);
+    }
+
+    @Test
+    void gridContextRejectsNullAndInvalidValueArguments() {
+        GridContext context = new GridContext(new SystemGrid(RoadNetwork.defaultCity(), java.time.Instant.EPOCH),
+                java.time.Instant.EPOCH, java.time.ZoneId.of("UTC"));
+        assertThrows(NullPointerException.class, () -> context.values(null, Metric.QUEUE, 1));
+        assertThrows(NullPointerException.class, () -> context.values("A1", null, 1));
+        assertThrows(IllegalArgumentException.class, () -> context.values("A1", Metric.QUEUE, 0));
+        assertThrows(NullPointerException.class, () -> context.flag(null, Flag.ACCIDENT));
+        assertThrows(NullPointerException.class, () -> context.flag("A1", null));
     }
 
     // ---- the shipped rules ----------------------------------------------------------------------------
@@ -151,6 +164,25 @@ class PolicyParserTest {
     }
 
     @Test
+    void illegalLexerCharacterInvalidatesItsRuleButRecoveryKeepsLaterRules() {
+        ParseResult r = parse("""
+                rule First when queue(A1) > 1 then alert("first");
+                rule Corrupted when queue(A1) > @5 then alert("must not execute");
+                rule Later when pedestrian(A2) then addWalkPhase(A2);
+                """);
+        assertEquals(List.of("First", "Later"), r.rules().stream().map(Rule::name).toList());
+        assertEquals(1, r.errors().size(), r.errors().toString());
+        assertTrue(r.errors().get(0).startsWith("line 2:32"), r.errors().toString());
+    }
+
+    @Test
+    void lexerErrorAfterRuleDoesNotInvalidateCompletedRule() {
+        ParseResult r = parse("rule Safe when queue(A1) > 1 then alert(\"ok\"); @");
+        assertEquals(List.of("Safe"), r.rules().stream().map(Rule::name).toList());
+        assertTrue(r.errors().get(0).startsWith("line 1:"), r.errors().toString());
+    }
+
+    @Test
     void errorLineNumbersAreAccurate() {
         ParseResult r = parse("\n\n\nrule Bad when queue(A1) > then extendGreen(A1, 5);\n");
         assertTrue(r.errors().get(0).startsWith("line 4"), r.errors().toString());
@@ -216,6 +248,15 @@ class PolicyParserTest {
         assertTrue(r.rules().isEmpty(), "rule should not be loaded: " + text);
         assertEquals(1, r.errors().size(), r.errors().toString());
         assertTrue(r.errors().get(0).startsWith("line 1: rule 'R'"), r.errors().get(0));
+    }
+
+    @Test
+    void nonFiniteNumericThresholdIsRejected() {
+        String tooLarge = "9".repeat(400);
+        ParseResult r = parse("rule Huge when speed(A1) > " + tooLarge + " then alert(\"x\");");
+        assertTrue(r.rules().isEmpty(), "an overflowing numeric threshold must not enter the AST");
+        assertEquals(1, r.errors().size(), r.errors().toString());
+        assertTrue(r.errors().get(0).startsWith("line 1: rule 'Huge'"), r.errors().toString());
     }
 
     @Test

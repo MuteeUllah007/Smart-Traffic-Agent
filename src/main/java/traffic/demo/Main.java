@@ -9,10 +9,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
+/** Generates a static HTML visualization of the default city and supplied rules. */
 public final class Main {
     private Main() {
     }
 
+    /**
+     * Writes a demo HTML file.
+     * Requires: {@code args} is non-null; optional first and second values are rule and output paths.
+     * Effects: reads the rules and bundled assets, then creates or replaces the selected output file.
+     * @param args optional rule path and output path
+     * @throws IOException if a rules file, asset, or output cannot be read or written
+     * @throws NullPointerException if {@code args} is null
+     * @throws IllegalArgumentException if parsed rules are invalid or demo data cannot be encoded
+     */
     public static void main(String[] args) throws IOException {
         Path rules = Path.of(args.length > 0 ? args[0] : "rules/traffic.rules");
         Path output = Path.of(args.length > 1 ? args[1] : "target/traffic-demo.html").toAbsolutePath();

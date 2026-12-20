@@ -22,7 +22,7 @@ public final class ZoneAgentWorker implements Runnable {
     private final Runnable afterEvent;
 
     /**
-     * Requires all arguments non-null.
+     * Requires: all arguments are non-null. Effects: stores references to the supplied queue, handler and sinks; ownership stays with caller.
      *
      * @param zone       the zone's name (used in error messages)
      * @param inbox      the queue this worker takes events from
@@ -40,6 +40,11 @@ public final class ZoneAgentWorker implements Runnable {
         this.afterEvent = java.util.Objects.requireNonNull(afterEvent, "afterEvent");
     }
 
+    /**
+     * Consumes events until interrupted. Requires: run on a worker thread with a live inbox.
+     * Effects: each taken event is handled once and {@code afterEvent} runs once; runtime failures and assertion errors are reported.
+     * @throws RuntimeException if the error sink or completion callback throws
+     */
     @Override
     public void run() {
         try {

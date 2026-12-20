@@ -33,11 +33,12 @@ public final class ScenarioReplayer {
     private ScenarioReplayer() { }
 
     /**
-     * Reads a scenario file.
+     * Reads and parses a scenario file. Requires: {@code csv} non-null. Effects: reads the file without modifying it.
      *
      * @param csv path of the file
      * @return the events in file order
      * @throws IOException              if the file cannot be read
+     * @throws NullPointerException if {@code csv} is null
      * @throws IllegalArgumentException if a line is malformed (the message names the line number) or time goes backwards
      */
     public static List<Event> load(Path csv) throws IOException {
@@ -45,11 +46,12 @@ public final class ScenarioReplayer {
     }
 
     /**
-     * Parses scenario lines.
+     * Parses scenario lines. Requires: {@code lines} and each line are non-null. Effects: none; result is immutable.
      *
      * @param lines the CSV lines
      * @return the events in order; unmodifiable
      * @throws NullPointerException     if {@code lines} is null
+     * @throws NullPointerException if a line element is null
      * @throws IllegalArgumentException if a line is malformed or time goes backwards
      */
     public static List<Event> parse(List<String> lines) {
@@ -107,11 +109,15 @@ public final class ScenarioReplayer {
     /**
      * Plays events into a running agent, waiting after each same-time reading and before moving past that instant's ticks.
      *
-     * <p>Requires: {@code agent} is started; {@code events} are in non-decreasing time order.
+     * <p>Requires: arguments are non-null, the agent is started and open, and events are in non-decreasing time order.
+     * Effects: submits events in event-time order and waits at each replay barrier.
      *
      * @param events the events to play
      * @param agent  the running agent
      * @throws InterruptedException if interrupted while waiting for the agent
+     * @throws NullPointerException if an argument is null
+     * @throws IllegalArgumentException if an event cannot be submitted
+     * @throws IllegalStateException if the agent is not started or already closed
      */
     public static void replay(List<Event> events, Agent agent) throws InterruptedException {
         int i = 0;
@@ -134,9 +140,11 @@ public final class ScenarioReplayer {
 
     /**
      * Plays events one after another on the calling thread, with no workers (the sequential baseline).
+     * Requires: arguments are non-null and events are chronologically ordered. Effects: ingests readings and applies tick commands.
      *
      * @param events the events to play
      * @param engine the engine to feed
+     * @throws NullPointerException if an argument is null
      */
     public static void replaySequentially(List<Event> events, RuleEngine engine) {
         for (Event e : events) {

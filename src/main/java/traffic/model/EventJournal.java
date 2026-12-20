@@ -20,8 +20,9 @@ import java.util.Objects;
 public final class EventJournal {
     private final List<EventLog> entries = new ArrayList<>();
 
-    /** Creates an empty journal. Constructors check the invariant after initialization; there is no
-     * initialized receiver on which to perform an entry check. */
+    /** Creates an empty journal. Requires: none. Effects: creates an empty mutable journal.
+     * Constructor checks the invariant after initialization; no initialized receiver exists for an entry check.
+     */
     public EventJournal() {
         assert checkRep();
     }
@@ -49,7 +50,9 @@ public final class EventJournal {
         assert checkRep();
     }
 
-    /** @return an unmodifiable copy of all entries so far, oldest first; later appends do not affect it */
+    /** Requires: this journal is valid. Effects: none; returns a detached immutable snapshot.
+     * @return all entries so far, oldest first; later appends do not affect it
+     */
     public synchronized List<EventLog> snapshot() {
         assert checkRep();
         List<EventLog> copy = List.copyOf(entries);
@@ -57,7 +60,9 @@ public final class EventJournal {
         return copy;
     }
 
-    /** @return the number of entries logged so far; never negative */
+    /** Requires: this journal is valid. Effects: none.
+     * @return the number of entries logged so far; never negative
+     */
     public synchronized int size() {
         assert checkRep();
         int n = entries.size();
@@ -65,6 +70,9 @@ public final class EventJournal {
         return n;
     }
 
+    /** Requires: this journal is valid. Effects: none.
+     * @return a description containing the current entry count
+     */
     @Override
     public synchronized String toString() {
         assert checkRep();
