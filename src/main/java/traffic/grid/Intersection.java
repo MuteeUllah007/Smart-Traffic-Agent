@@ -38,7 +38,8 @@ import java.util.Optional;
  *   its (immutable) elements into a fresh unmodifiable list.
  *
  * Thread safety argument:
- *   all state is private and every public method is synchronized on this, so each
+ *   all mutable state is private and every public instance method, including id() and
+ *   toString(), is synchronized on this, so each
  *   method is atomic with respect to every other method. The invariant holds whenever the lock
  *   is free, so no thread can ever observe it broken. There are no other locks, hence no
  *   deadlock.
@@ -95,9 +96,10 @@ public final class Intersection {
         if (greenSeconds < MIN_GREEN || greenSeconds > MAX_GREEN) return false;
         if (walkPhases < 0) return false;
         if (cycle == null || mode == null || lastSeen == null) return false;
-        if (recent.size() > WINDOW) return false;
+        if (recent == null || recent.size() > WINDOW) return false;
         Instant previous = null;
         for (TelemetryRecord r : recent) {
+            if (r == null) return false;
             if (!r.intersectionId().equals(id)) return false;
             if (previous != null && r.timestamp().isBefore(previous)) return false;
             previous = r.timestamp();
@@ -106,7 +108,12 @@ public final class Intersection {
     }
 
     /** @return the intersection id; never blank */
-    public String id() { return id; }
+    public synchronized String id() {
+        assert checkRep();
+        String result = id;
+        assert checkRep();
+        return result;
+    }
 
     /**
      * Records a new sensor reading.
@@ -255,37 +262,49 @@ public final class Intersection {
     /** @return the current green phase in seconds, within [{@value #MIN_GREEN}, {@value #MAX_GREEN}] */
     public synchronized int greenSeconds() {
         assert checkRep();
-        return greenSeconds;
+        int result = greenSeconds;
+        assert checkRep();
+        return result;
     }
 
     /** @return the current signal cycle; never null */
     public synchronized Cycle cycle() {
         assert checkRep();
-        return cycle;
+        Cycle result = cycle;
+        assert checkRep();
+        return result;
     }
 
     /** @return the current operating mode; never null */
     public synchronized Mode mode() {
         assert checkRep();
-        return mode;
+        Mode result = mode;
+        assert checkRep();
+        return result;
     }
 
     /** @return how many pedestrian walk phases have been served; never negative */
     public synchronized int walkPhases() {
         assert checkRep();
-        return walkPhases;
+        int result = walkPhases;
+        assert checkRep();
+        return result;
     }
 
     /** @return the time the sensor was last heard from (or the start time if never); never null */
     public synchronized Instant lastSeen() {
         assert checkRep();
-        return lastSeen;
+        Instant result = lastSeen;
+        assert checkRep();
+        return result;
     }
 
     /** @return the newest reading, or empty if none has arrived yet */
     public synchronized Optional<TelemetryRecord> latest() {
         assert checkRep();
-        return recent.isEmpty() ? Optional.empty() : Optional.of(recent.getLast());
+        Optional<TelemetryRecord> result = recent.isEmpty() ? Optional.empty() : Optional.of(recent.getLast());
+        assert checkRep();
+        return result;
     }
 
     /**
@@ -325,12 +344,17 @@ public final class Intersection {
     public synchronized long silenceSeconds(Instant now) {
         assert checkRep();
         Objects.requireNonNull(now, "now");
-        return Math.max(0L, Duration.between(lastSeen, now).getSeconds());
+        long result = Math.max(0L, Duration.between(lastSeen, now).getSeconds());
+        assert checkRep();
+        return result;
     }
 
     @Override
     public synchronized String toString() {
-        return id + "[green=" + greenSeconds + "s, cycle=" + cycle + ", mode=" + mode
+        assert checkRep();
+        String result = id + "[green=" + greenSeconds + "s, cycle=" + cycle + ", mode=" + mode
                 + ", walkPhases=" + walkPhases + "]";
+        assert checkRep();
+        return result;
     }
 }
