@@ -10,7 +10,9 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * One parsed rule: {@code rule <name> when <condition> then <commands>;}. Immutable.
+ * One parsed rule: {@code rule <name> when <condition> then <commands>;}. Immutable after construction; command order
+ * is preserved. Generated record accessors return immutable fields and the constructor stores an unmodifiable list copy.
+ * Requires: non-blank name, non-null condition and non-empty non-null command list. Effects: immutable after construction.
  *
  * @param name rule name, non-blank
  * @param when the condition tree, non-null
@@ -41,15 +43,19 @@ public record Rule(String name, Expr when, List<Command> then) {
 
     /**
      * Evaluates the rule.
+     * Requires: {@code ctx} is non-null. Effects: none; the result aliases the immutable stored command list when true.
      *
      * @param ctx the live state; non-null
      * @return the rule's commands if its condition holds in {@code ctx}, otherwise an empty list; unmodifiable
+     * @throws NullPointerException if {@code ctx} is null
      */
     public List<Command> evaluate(Context ctx) {
         return when.eval(ctx) ? then : List.of();
     }
 
     /**
+     * Tests whether new data for an intersection can affect this rule.
+     * Requires: none; {@code null} returns false. Effects: none.
      * @param intersectionId an intersection id
      * @return true iff this rule's condition reads that intersection (so new data for it can change the outcome)
      */
@@ -57,13 +63,16 @@ public record Rule(String name, Expr when, List<Command> then) {
         return when.intersections().contains(intersectionId);
     }
 
-    /** @return true iff the condition depends on time (a time window or silence), so it must be re-checked on clock ticks */
+    /** Requires: this rule is valid. Effects: none.
+     * @return true iff the condition depends on time and needs clock-tick evaluation
+     */
     public boolean timeDriven() {
         return when.timeDriven();
     }
 
     /**
-     * The rule's <i>home</i> intersection decides which zone's worker owns (evaluates) the rule: the alphabetically
+     * Finds the rule's home intersection. Requires: this rule is valid. Effects: none.
+     * The home is the alphabetically
      * first intersection its condition reads, or, if the condition reads none (a pure time window), the first
      * intersection named by its first command that names one.
      *
@@ -82,7 +91,9 @@ public record Rule(String name, Expr when, List<Command> then) {
         return Optional.empty();
     }
 
-    /** @return every intersection named in the condition or in the commands; sorted, unmodifiable */
+    /** Requires: this rule is valid. Effects: none.
+     * @return every intersection named in the condition or commands; sorted, unmodifiable
+     */
     public Set<String> referencedIntersections() {
         Set<String> ids = new TreeSet<>(when.intersections());
         for (Command c : then) {

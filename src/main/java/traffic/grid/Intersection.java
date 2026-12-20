@@ -55,9 +55,15 @@ public final class Intersection {
     /** Number of recent readings remembered. */
     public static final int WINDOW = 10;
 
-    /** The result of a green-time change, measured atomically. */
+    /** The immutable result of a green-time change, measured atomically. Requires: any integer pair is permitted.
+     * Effects: stores the two values without retaining mutable state.
+     * @param before value before the operation
+     * @param after value after the operation
+     */
     public record GreenChange(int before, int after) {
-        /** @return true iff the green time actually changed */
+        /** Requires: this result was constructed. Effects: none.
+         * @return true iff the green time actually changed
+         */
         public boolean changed() { return before != after; }
     }
 
@@ -107,7 +113,9 @@ public final class Intersection {
         return recent.isEmpty() || lastSeen.equals(recent.getLast().timestamp());
     }
 
-    /** @return the intersection id; never blank */
+    /** Requires: this intersection is valid. Effects: none.
+     * @return the immutable intersection id; never blank
+     */
     public synchronized String id() {
         assert checkRep();
         String result = id;
@@ -190,7 +198,7 @@ public final class Intersection {
 
     /**
      * Marks the intersection degraded (sensor silent).
-     * Effects: mode becomes DEGRADED.
+     * Requires: this intersection is valid. Effects: mode becomes DEGRADED.
      *
      * @return true iff the mode changed (false if it was already DEGRADED)
      */
@@ -203,7 +211,8 @@ public final class Intersection {
     }
 
     /**
-     * Puts the intersection into flashing-yellow mode. Effects: mode becomes FLASHING_YELLOW.
+     * Puts the intersection into flashing-yellow mode. Requires: this intersection is valid.
+     * Effects: mode becomes FLASHING_YELLOW.
      *
      * @return true iff the mode changed
      */
@@ -216,7 +225,8 @@ public final class Intersection {
     }
 
     /**
-     * Ends flashing-yellow mode. Effects: if the mode was FLASHING_YELLOW it becomes NORMAL;
+     * Ends flashing-yellow mode. Requires: this intersection is valid.
+     * Effects: if the mode was FLASHING_YELLOW it becomes NORMAL;
      * any other mode is left alone (a DEGRADED intersection recovers only when its sensor is heard again).
      *
      * @return true iff the mode changed
@@ -232,7 +242,7 @@ public final class Intersection {
     }
 
     /**
-     * Switches the signal cycle. Requires {@code newCycle} non-null. Effects: cycle becomes {@code newCycle}.
+     * Switches the signal cycle. Requires: {@code newCycle} is non-null. Effects: cycle becomes {@code newCycle}.
      *
      * @param newCycle the cycle to run
      * @return true iff the cycle changed
@@ -248,7 +258,8 @@ public final class Intersection {
     }
 
     /**
-     * Adds a pedestrian walk phase. Effects: the walk-phase counter grows by one.
+     * Adds a pedestrian walk phase. Requires: this intersection is valid.
+     * Effects: the walk-phase counter grows by one.
      *
      * @return the new number of walk phases served; at least 1
      */
@@ -259,7 +270,9 @@ public final class Intersection {
         return walkPhases;
     }
 
-    /** @return the current green phase in seconds, within [{@value #MIN_GREEN}, {@value #MAX_GREEN}] */
+    /** Requires: this intersection is valid. Effects: none.
+     * @return the current green phase in seconds, within [{@value #MIN_GREEN}, {@value #MAX_GREEN}]
+     */
     public synchronized int greenSeconds() {
         assert checkRep();
         int result = greenSeconds;
@@ -267,7 +280,9 @@ public final class Intersection {
         return result;
     }
 
-    /** @return the current signal cycle; never null */
+    /** Requires: this intersection is valid. Effects: none.
+     * @return the current signal cycle; never null
+     */
     public synchronized Cycle cycle() {
         assert checkRep();
         Cycle result = cycle;
@@ -275,7 +290,9 @@ public final class Intersection {
         return result;
     }
 
-    /** @return the current operating mode; never null */
+    /** Requires: this intersection is valid. Effects: none.
+     * @return the current operating mode; never null
+     */
     public synchronized Mode mode() {
         assert checkRep();
         Mode result = mode;
@@ -283,7 +300,9 @@ public final class Intersection {
         return result;
     }
 
-    /** @return how many pedestrian walk phases have been served; never negative */
+    /** Requires: this intersection is valid. Effects: none.
+     * @return how many pedestrian walk phases have been served; never negative
+     */
     public synchronized int walkPhases() {
         assert checkRep();
         int result = walkPhases;
@@ -291,7 +310,9 @@ public final class Intersection {
         return result;
     }
 
-    /** @return the time the sensor was last heard from (or the start time if never); never null */
+    /** Requires: this intersection is valid. Effects: none.
+     * @return the time the sensor was last heard from (or the start time if never); never null
+     */
     public synchronized Instant lastSeen() {
         assert checkRep();
         Instant result = lastSeen;
@@ -299,7 +320,9 @@ public final class Intersection {
         return result;
     }
 
-    /** @return the newest reading, or empty if none has arrived yet */
+    /** Requires: this intersection is valid. Effects: none.
+     * @return the newest immutable reading, or empty if none has arrived yet
+     */
     public synchronized Optional<TelemetryRecord> latest() {
         assert checkRep();
         Optional<TelemetryRecord> result = recent.isEmpty() ? Optional.empty() : Optional.of(recent.getLast());
@@ -349,6 +372,9 @@ public final class Intersection {
         return result;
     }
 
+    /** Requires: this intersection is valid. Effects: none.
+     * @return a value description of this intersection's current state
+     */
     @Override
     public synchronized String toString() {
         assert checkRep();

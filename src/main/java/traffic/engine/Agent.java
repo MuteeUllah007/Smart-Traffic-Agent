@@ -52,7 +52,7 @@ public final class Agent implements AutoCloseable {
     private boolean closed;
 
     /**
-     * Requires both arguments non-null and the network to have at least one zone.
+     * Requires: both arguments are non-null and the network has at least one zone.
      * Effects: an agent with a queue per zone, not yet started.
      *
      * @param network the roads and zones
@@ -65,7 +65,8 @@ public final class Agent implements AutoCloseable {
     }
 
     /**
-     * Like {@link #Agent(RoadNetwork, RuleEngine)} but with any handler (used by tests to inject failures).
+     * Creates an agent using a custom callback. Requires: both arguments are non-null and the network has at least one zone.
+     * Effects: stores the network and handler and creates one empty inbox per zone; workers remain unstarted.
      *
      * @param network the roads and zones
      * @param handler what each worker does with an event
@@ -84,7 +85,8 @@ public final class Agent implements AutoCloseable {
     }
 
     /**
-     * Starts one worker thread per zone. Starting is serialized with submission and shutdown.
+     * Starts one worker thread per zone.
+     * Requires: this agent has not been started or closed. Effects: creates and starts one worker per zone.
      *
      * @throws IllegalStateException if already started or closed
      */
@@ -102,7 +104,8 @@ public final class Agent implements AutoCloseable {
     }
 
     /**
-     * Hands an event to the worker that owns it. Returns immediately.
+     * Hands an event to its worker or workers. Requires: agent is started and open; reading id is in the network.
+     * Effects: queues one delivery for a reading, or one delivery per zone for a tick; pending accounting includes each delivery.
      *
      * <p>Requires: the agent is started and not closed; a reading names an intersection of the network.
      *
@@ -129,7 +132,8 @@ public final class Agent implements AutoCloseable {
     }
 
     /**
-     * Blocks until every submitted event has been handled.
+     * Blocks until the pending-delivery count is observed at zero. Requires: none. Effects: does not alter the agent;
+     * may block until workers finish. A submission racing after the zero observation is not included in this wait.
      *
      * @throws InterruptedException if the waiting thread is interrupted
      */
@@ -155,15 +159,19 @@ public final class Agent implements AutoCloseable {
         }
     }
 
-    /** @return messages about events that could not be handled; a snapshot, empty if all went well */
+    /** Requires: none. Effects: none; returns a detached immutable snapshot.
+     * @return messages about events that could not be handled; empty if all went well
+     */
     public List<String> errors() { return List.copyOf(errors); }
 
     /**
      * Stops accepting work, cancels queued deliveries, interrupts workers and waits for in-flight handlers to return.
+     * Requires: caller is not one of this agent's worker threads.
      * A handler that ignores interruption can delay close; accepted queued work is always cancelled and accounted for.
      * Safe to call more than once from a non-worker thread. A worker callback must not close its own agent because close
      * waits for worker termination; this call is rejected before changing lifecycle state. Submission and shutdown
      * transitions are serialized on this agent.
+     * Effects: marks this agent closed, cancels queued deliveries and waits for worker termination.
      *
      * @throws IllegalStateException if called by one of this agent's worker threads
      */

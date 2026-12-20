@@ -60,8 +60,9 @@ public final class RuleEngine {
     private final String[] lastCrossZoneFireZone;
 
     /**
-     * Requires all arguments non-null. Effects: an engine that evaluates {@code rules} against {@code grid},
-     * logs to {@code journal} and reads clock times in {@code zone}.
+     * Creates an engine that evaluates the supplied rules against the live grid.
+     * Requires: arguments and every rule are non-null. Effects: copies the ordered rule list, retains the shared grid and journal,
+     * and creates per-rule evaluation locks and cross-zone firing bookkeeping.
      *
      * @param rules   the rules, in the order they are evaluated; copied
      * @param grid    the live city
@@ -88,10 +89,13 @@ public final class RuleEngine {
         this.lastCrossZoneFireZone = new String[this.rules.size()];
     }
 
-    /** @return the rules in evaluation order; unmodifiable */
+    /** Requires: this engine is constructed. Effects: none; returns an immutable snapshot.
+     * @return the rules in evaluation order
+     */
     public List<Rule> rules() { return rules; }
 
-    /**
+    /** Finds the owner zone for a rule.
+     * Requires: none; null or unknown names are rejected. Effects: none.
      * @param ruleName a rule's name
      * @return the zone that owns the rule
      * @throws IllegalArgumentException if no rule has that name
@@ -104,10 +108,10 @@ public final class RuleEngine {
     }
 
     /**
- * Handles a sensor reading: stores it, evaluates the data-driven rules that read its intersection (including rules
+     * Handles a sensor reading: stores it, evaluates the data-driven rules that read its intersection (including rules
  * whose home intersection belongs to another zone), then applies and logs their commands.
      *
-     * <p>Requires: {@code reading} is for an intersection of the grid and not older than that intersection's newest
+     * <p>Requires: {@code reading} is non-null, belongs to the grid and is not older than that intersection's newest
      * reading. Effects: the grid contains the reading; every command of every triggered, matching rule has been
      * applied and logged.
      *
@@ -144,6 +148,7 @@ public final class RuleEngine {
 
     /**
      * Handles a clock tick for one zone: evaluates the time-driven rules that zone owns at time {@code now}.
+     * Requires: time and zone name are non-null. Effects: applies and logs matching owned rule commands.
      *
      * @param now      the event time; non-null
      * @param zoneName the zone whose rules to evaluate; non-null
@@ -166,6 +171,7 @@ public final class RuleEngine {
 
     /**
      * Handles a clock tick for every zone, one zone after another on the calling thread (used by sequential runs).
+     * Requires: {@code now} is non-null. Effects: applies and logs matching time-driven rule commands.
      *
      * @param now the event time; non-null
      * @return the log entries produced, in order; unmodifiable

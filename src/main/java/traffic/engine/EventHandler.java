@@ -8,16 +8,20 @@ package traffic.engine;
 public interface EventHandler {
 
     /**
-     * Handles one event.
+     * Handles one event. Implementations may run concurrently on different zone workers.
+     * Requires: event and zone are non-null. Effects: defined by the handler; runtime exceptions and assertion errors are
+     * reported by {@link ZoneAgentWorker} and do not escape its run loop.
      *
      * @param event the event; non-null
      * @param zone  the name of the zone whose worker is handling it; non-null
+     * @throws NullPointerException if an argument is null
      */
     void handle(Event event, String zone);
 
     /**
      * The standard handler: readings go to {@link RuleEngine#onReading}, ticks to {@link RuleEngine#onTick(java.time.Instant, String)}
      * for the worker's own zone.
+     * Requires: {@code engine} is non-null. Effects: returned callback delegates each event to the engine; it does not own the engine.
      *
      * @param engine the rule engine; non-null
      * @return a handler that drives {@code engine}

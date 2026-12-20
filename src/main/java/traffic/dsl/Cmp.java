@@ -1,6 +1,9 @@
 package traffic.dsl;
 
-/** A comparison operator of the little language: {@code > < >= <= == !=}. */
+/**
+ * A comparison operator of the little language: {@code > < >= <= == !=}. Constants and generated enum methods follow
+ * Java enum contracts and are not separately specified.
+ */
 public enum Cmp {
     /** Greater than. */
     GT(">"),
@@ -22,11 +25,18 @@ public enum Cmp {
         this.symbol = symbol;
     }
 
-    /** @return the operator as written in a rule, e.g. {@code ">="} */
+    /**
+     * Returns this operator's spelling.
+     * Requires: this enum value is non-null.
+     * Effects: none; returns an immutable string.
+     * @return the operator as written in a rule, e.g. {@code ">="}
+     */
     public String symbol() { return symbol; }
 
     /**
      * Applies the operator.
+     * Requires: both operands are numeric values; NaN follows Java comparison semantics.
+     * Effects: none.
      *
      * @param actual    the measured value (left side)
      * @param threshold the value written in the rule (right side)
@@ -44,9 +54,12 @@ public enum Cmp {
     }
 
     /**
+     * Parses an operator symbol.
+     * Requires: none; {@code null} is treated as an unknown symbol.
+     * Effects: none.
      * @param symbol one of {@code > < >= <= == !=}
      * @return the matching operator
-     * @throws IllegalArgumentException if the symbol is not an operator
+     * @throws IllegalArgumentException if the symbol is null or is not an operator
      */
     public static Cmp fromSymbol(String symbol) {
         for (Cmp c : values()) {

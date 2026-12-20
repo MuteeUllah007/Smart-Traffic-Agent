@@ -37,10 +37,14 @@ public final class Main {
     private Main() { }
 
     /**
-     * Entry point.
+     * Runs the command-line demo.
+     * Requires: {@code args} is non-null and includes a rules path and scenario path, with optional flags.
+     * Effects: reads both inputs, runs the scenario, and writes summary output to standard streams.
      *
      * @param args rules file, scenario file, optional flags
-     * @throws Exception on unreadable input files or interruption
+     * @throws IOException if either input cannot be read
+     * @throws InterruptedException if interrupted during concurrent replay
+     * @throws NullPointerException if {@code args} is null
      */
     public static void main(String[] args) throws Exception {
         List<String> positional = new ArrayList<>();

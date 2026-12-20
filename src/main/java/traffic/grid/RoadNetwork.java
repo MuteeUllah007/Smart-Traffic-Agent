@@ -94,8 +94,9 @@ public final class RoadNetwork {
     }
 
     /**
-     * The 2x3 demo city: intersections A1 A2 A3 (zone ZoneA) and B1 B2 B3 (zone ZoneB); roads between
+     * Creates the 2x3 demo city: intersections A1 A2 A3 (zone ZoneA) and B1 B2 B3 (zone ZoneB); roads between
      * horizontal neighbours (A1-A2, A2-A3, B1-B2, B2-B3) and vertical neighbours (A1-B1, A2-B2, A3-B3).
+     * Requires: none. Effects: returns a fresh immutable network.
      *
      * @return a new network
      */
@@ -139,7 +140,9 @@ public final class RoadNetwork {
         return true;
     }
 
-    /** @return all intersection ids in sorted order; unmodifiable */
+    /** Requires: this network is valid. Effects: none.
+     * @return all intersection ids in sorted order; unmodifiable
+     */
     public Set<String> nodes() {
         assert checkRep();
         Set<String> result = Collections.unmodifiableSet(adjacency.keySet());
@@ -147,7 +150,8 @@ public final class RoadNetwork {
         return result;
     }
 
-    /**
+    /** Tests membership; a null id is treated as absent.
+     * Requires: none. Effects: none.
      * @param id an intersection id
      * @return true iff {@code id} is an intersection of this network
      */
@@ -161,9 +165,12 @@ public final class RoadNetwork {
     /**
      * Returns the intersections directly connected to {@code id}.
      *
+     * Returns neighbours in sorted order.
+     * Requires: {@code id} is non-null. Effects: none; returned list is immutable.
      * @param id an intersection of this network
      * @return its neighbours in sorted order; unmodifiable
      * @throws IllegalArgumentException if {@code id} is not in the network
+     * @throws NullPointerException if {@code id} is null
      */
     public List<String> neighbours(String id) {
         assert checkRep();
@@ -176,9 +183,12 @@ public final class RoadNetwork {
     }
 
     /**
+     * Finds an intersection's zone.
+     * Requires: {@code id} is non-null. Effects: none.
      * @param id an intersection of this network
      * @return the name of the zone it belongs to
      * @throws IllegalArgumentException if {@code id} is not in the network
+     * @throws NullPointerException if {@code id} is null
      */
     public String zoneOf(String id) {
         assert checkRep();
@@ -190,7 +200,9 @@ public final class RoadNetwork {
         return z;
     }
 
-    /** @return the zone names in sorted order; unmodifiable */
+    /** Requires: this network is valid. Effects: none.
+     * @return the zone names in sorted order; unmodifiable snapshot
+     */
     public Set<String> zones() {
         assert checkRep();
         Set<String> result = Collections.unmodifiableSet(new TreeSet<>(zones.values()));
@@ -198,6 +210,9 @@ public final class RoadNetwork {
         return result;
     }
 
+    /** Requires: this network is valid. Effects: none.
+     * @return a value description of the immutable network
+     */
     @Override
     public String toString() {
         assert checkRep();

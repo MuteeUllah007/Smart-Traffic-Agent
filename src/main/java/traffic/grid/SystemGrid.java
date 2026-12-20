@@ -37,7 +37,7 @@ import java.util.TreeSet;
  *   method here holds one Intersection's lock while acquiring another (each call touches one
  *   intersection at a time), so lock ordering cannot produce deadlock. A command that touches several
  *   intersections (ClearRoute) is a sequence of independently atomic steps, not one atomic unit; this is
- *   acceptable because each step is a clamped, commutative green-time change.
+ *   conflicting green-time changes are clamped but do not necessarily commute.
  * </pre>
  */
 public final class SystemGrid {
@@ -49,10 +49,12 @@ public final class SystemGrid {
      *
      * @param effective false when the command changed nothing
      * @param text      what happened, in words
+     *
+     * <p>Requires: non-null text. Effects: generated accessors return immutable components.
      */
     public record Outcome(boolean effective, String text) {
         /**
-         * Requires {@code text} non-null.
+         * Requires: {@code text} is non-null. Effects: stores immutable outcome values.
          *
          * @param effective false when the command changed nothing
          * @param text      what happened, in words
@@ -99,7 +101,9 @@ public final class SystemGrid {
         return true;
     }
 
-    /** @return the immutable road network */
+    /** Requires: this grid is valid. Effects: none.
+     * @return the immutable road network
+     */
     public RoadNetwork network() {
         assert checkRep();
         RoadNetwork result = network;
@@ -107,7 +111,8 @@ public final class SystemGrid {
         return result;
     }
 
-    /**
+    /** Tests whether an intersection is present; null is treated as absent.
+     * Requires: none. Effects: none.
      * @param id an intersection id
      * @return true iff the grid has an intersection with that id
      */
@@ -118,11 +123,13 @@ public final class SystemGrid {
         return result;
     }
 
-    /**
+    /** Returns the live intersection owned by this grid.
+     * Requires: {@code id} is non-null. Effects: none; the returned ADT is mutable and synchronized.
      * @param id an intersection id
      * @return the grid-owned live, thread-safe intersection with that id; callers may use its
      *         documented operations, while the grid's lookup map remains encapsulated
      * @throws IllegalArgumentException if there is no such intersection
+     * @throws NullPointerException if {@code id} is null
      */
     public Intersection intersection(String id) {
         assert checkRep();
@@ -136,6 +143,7 @@ public final class SystemGrid {
 
     /**
      * Routes a reading to its intersection.
+     * Requires: reading is non-null and belongs to this network. Effects: updates that intersection's reading history.
      *
      * @param reading the reading
      * @throws NullPointerException     if {@code reading} is null
@@ -148,7 +156,8 @@ public final class SystemGrid {
         assert checkRep();
     }
 
-    /**
+    /** Finds intersections whose newest reading reports an accident.
+     * Requires: this grid is valid. Effects: none; result is an immutable snapshot.
      * @return the intersections whose newest reading reports an accident (route searches avoid them);
      *         a sorted, unmodifiable snapshot
      */
@@ -254,6 +263,9 @@ public final class SystemGrid {
         return new Outcome(true, "detour " + String.join(" -> ", route.get()) + avoiding);
     }
 
+    /** Requires: this grid is valid. Effects: none.
+     * @return a value description of the grid and its current intersections
+     */
     @Override
     public String toString() {
         assert checkRep();

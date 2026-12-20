@@ -1,6 +1,9 @@
 package traffic.grid;
 
-/** Operating mode of an intersection. */
+/**
+ * Operating mode of an intersection. Constants and generated enum methods follow Java enum contracts and are not separately
+ * specified.
+ */
 public enum Mode {
     /** Normal adaptive operation. */
     NORMAL,
