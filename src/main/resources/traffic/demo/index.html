@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartTraffic Agent | Traffic simulation</title>
+  <!-- DEMO_STYLES -->
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="signal-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>SmartTraffic Agent</span>
+      </div>
+      <div class="clock"><span>Simulated time · UTC</span><time id="clock">12:00:00</time></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="introduction" aria-labelledby="page-title">
+      <h1 id="page-title">Traffic simulation</h1>
+      <p>Choose a scenario and step through what the rule engine sees and how it responds.</p>
+      <div id="scenarios" class="scenarios" role="group" aria-label="Demo scenarios"></div>
+    </section>
+
+    <div class="dashboard">
+      <section class="panel network-panel" aria-labelledby="map-title">
+        <div class="panel-heading">
+          <div><h2 id="map-title">Road network</h2><p id="scenario-description"></p></div>
+        </div>
+        <div class="map" id="map" role="group" aria-label="Map with six selectable intersections">
+          <div class="zone-label zone-a">ZONE A</div><div class="zone-label zone-b">ZONE B</div>
+          <div id="roads" aria-hidden="true"></div>
+          <div id="intersections"></div>
+        </div>
+        <div class="map-footer">
+          <div class="legend" aria-label="Map legend">
+            <span><i class="legend-dot selected-dot"></i>Selected</span>
+            <span><i class="legend-dot blocked-dot"></i>Accident</span>
+            <span><i class="legend-dot degraded-dot"></i>Degraded</span>
+            <span><i class="legend-dot route-dot"></i>Detour</span>
+          </div>
+          <p id="detour" hidden></p>
+        </div>
+      </section>
+
+      <section class="panel details-panel" aria-labelledby="detail-title">
+        <div class="panel-heading detail-heading">
+          <div><h2 id="detail-title">Intersection <span id="detail-id"></span></h2><p id="detail-zone"></p></div>
+          <span class="mode" id="detail-mode"></span>
+        </div>
+        <div class="metrics">
+          <div><span>Queue length</span><strong id="detail-queue"></strong></div>
+          <div><span>Average speed</span><strong id="detail-speed"></strong></div>
+          <div><span>Green time</span><strong id="detail-green"></strong></div>
+          <div><span>Sensor silence</span><strong id="detail-silence"></strong></div>
+        </div>
+        <dl class="detail-list">
+          <div><dt>Signal cycle</dt><dd id="detail-cycle"></dd></div>
+          <div><dt>Walk phases</dt><dd id="detail-walk"></dd></div>
+          <div><dt>Sensor flags</dt><dd id="detail-flags"></dd></div>
+        </dl>
+      </section>
+
+      <section class="panel playback-panel" aria-labelledby="playback-title">
+        <div class="panel-heading playback-heading">
+          <div><h2 id="playback-title">Playback</h2><p id="progress"></p></div>
+          <div class="controls">
+            <button type="button" id="reset">Reset</button>
+            <button type="button" id="next">Next event <span aria-hidden="true">→</span></button>
+            <button type="button" id="play" class="primary">Play</button>
+          </div>
+        </div>
+        <div class="event-sequence" aria-live="polite">
+          <div><span class="event-label">Last event</span><p id="last-event"></p></div>
+          <div><span class="event-label">Next event</span><p id="next-event"></p></div>
+        </div>
+      </section>
+
+      <section class="panel journal-panel" aria-labelledby="journal-title">
+        <div class="panel-heading">
+          <div><h2 id="journal-title">Event journal</h2><p id="journal-count"></p></div>
+        </div>
+        <p id="empty-journal" class="empty-journal" role="status"></p>
+        <div id="journal-scroll" class="journal-scroll" hidden>
+          <table>
+            <caption class="sr-only">Actions taken by the rule engine</caption>
+            <thead><tr><th scope="col">Time</th><th scope="col">Rule</th><th scope="col">Command</th><th scope="col">Outcome</th></tr></thead>
+            <tbody id="journal"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script id="demo-data" type="application/json"><!-- DEMO_DATA --></script>
+  <!-- DEMO_SCRIPT -->
+</body>
+</html>

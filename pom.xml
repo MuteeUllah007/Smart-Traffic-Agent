@@ -16,9 +16,9 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <antlr.version>4.13.2</antlr.version>
     <junit.version>5.10.2</junit.version>
-    <!-- defaults for "mvn compile exec:exec"; override with -Drules=... -Dscenario=... -->
+    <!-- defaults for "mvn compile exec:exec"; override with -Drules=... -Ddemo.output=... -->
     <rules>rules/traffic.rules</rules>
-    <scenario>scenarios/demo.csv</scenario>
+    <demo.output>${project.build.directory}/traffic-demo.html</demo.output>
   </properties>
 
   <dependencies>
@@ -72,7 +72,7 @@
         <version>3.2.5</version>
       </plugin>
 
-      <!-- "mvn compile exec:exec" runs the demo in a fresh JVM with assertions enabled. -->
+      <!-- "mvn compile exec:exec" generates a standalone browser demo from the Java engine. -->
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
@@ -83,9 +83,9 @@
             <argument>-ea</argument>
             <argument>-classpath</argument>
             <classpath/>
-            <argument>traffic.engine.Main</argument>
+            <argument>traffic.demo.Main</argument>
             <argument>${rules}</argument>
-            <argument>${scenario}</argument>
+            <argument>${demo.output}</argument>
           </arguments>
         </configuration>
       </plugin>
