@@ -1,132 +1,72 @@
-# Bug log: reproduce, localize, resolve
+# Bug log and reproduction evidence
 
-Four non-trivial bugs were found while building and running the system. For each: the symptom, how to reproduce it, how it was
-localized, the root cause, the fix, and the test that now guards against it. Every bug can be **re-created in minutes** (section
-"Reproduce it yourself") by undoing its fix; running the tests then shows exactly the failure described.
+The [supplied baseline transcript](evidence/baseline-tests.txt) records a 216-test baseline, four deliberate mutations, and a restored clean run. These are historical mutation reproductions. They establish what the tests detected when the code was deliberately changed. The original discovery dates, test-first chronology and any unrecorded runs are unverified. The supplied transcript is preserved as local evidence.
 
-Method used throughout: run the demo and read its log critically; write a failing test that captures the symptom *before*
-changing code; use `assert checkRep()` (enabled with `-ea`) and stack traces to find the faulty method; fix; confirm the new test
-passes and that **deliberately re-introducing the bug makes it fail again** (a "mutation" check).
+## Historical mutation reproductions
 
-| # | Bug | Found by | Class of bug |
-|---|---|---|---|
-| 1 | `SensorLost` marks a *working* sensor as silent | reading the demo log | ordering / concurrency |
-| 2 | `Spillover` and `NightMode` fire twice, or on stale data | reading the demo log | concurrency (race / stale read) |
-| 3 | The race test could not fail (removing the lock went unnoticed) | mutation testing | weak test |
-| 4 | A broken invariant kills a worker thread and the demo hangs forever | seeded fault + `-ea` | robustness / failure isolation |
+### 1. Event ordering
 
----
+The historical mutation removed readings-before-ticks sorting from `ScenarioReplayer.parse`. A tick evaluated silence before the corresponding reading. Current replay sorts events and waits for readings before ticks.
 
-## Bug 1: `SensorLost` reports a working sensor as silent
+Exact selected terminal lines follow. The baseline transcript has the full recorded output for this run.
 
-**Symptom.** The first demo run marked B2 *degraded* at 07:00, 07:07 and 23:31, although B2 was sending readings at those times
-(B2 is really silent only from 07:03 to 07:05). The log also differed from run to run.
-
-**Reproduction.** `DemoDeterminismTest.sensorLostFiresOnlyWhileB2IsReallySilent` expected exactly 1 effective firing and saw 16;
-`concurrentRunEqualsSequentialRun` failed because runs differed.
-
-**Localization.** `Main --verbose` showed `SensorLost` firing on *every* clock tick. The rule is `silence(B2) > 30`, and silence is
-`tick time - time of B2's last reading`. In `scenarios/demo.csv` the `TICK` line of each minute comes *before* that minute's readings, and
-in the concurrent run the tick was handled by a different thread than B2's reading. So at 07:00 the tick was evaluated while B2's newest
-*processed* reading was still the 06:59 one: 60 s of "silence" > 30. `assert checkRep()` never fired: every state was *valid*, only the
-order of events was wrong (invariants cannot catch ordering bugs; tests and logs do).
-
-**Root cause.** Nothing guaranteed that a tick at time T is processed after the readings at time T.
-
-**Fix.** `ScenarioReplayer.parse` keeps readings before ticks, and `ScenarioReplayer.replay` now waits for the workers after each
-same-time reading before submitting the next reading or any tick. The global idle barrier matters because per-zone FIFO order does not
-order work across zones.
-
-**Regression tests.** `ScenarioReplayerTest.withinOneInstantReadingsComeBeforeTicks`, `DemoDeterminismTest` (both tests).
-
-## Bug 2: a cross-zone rule fires twice, or on stale data
-
-**Symptom.** `Spillover` (`queue(A1) > 25 and queue(B1) < 10`) was logged **twice** at 07:01 and also at 07:02, when A1's queue was 25,
-which is *not* above 25. `NightMode` fired twice per instant. The count changed between runs.
-
-**Reproduction.** `RuleEngineTest.crossZoneRuleIsEvaluatedOnlyByItsOwnerZone` and
-`timeAndDataConditionsAreCheckedOnTicksNotOnReadings`, plus `DemoDeterminismTest.concurrentRunEqualsSequentialRun`.
-
-**Localization.** Printing each firing with its triggering reading showed two triggers per instant: the engine re-evaluated a rule whenever a
-reading arrived for *any* intersection it reads, and `Spillover` reads A1 (zone A) and B1 (zone B). B1's reading is handled by zone B's thread,
-which read A1's newest value *as processed so far*: the previous instant's 26, hence the false firing at 07:02. `NightMode` combines a time window
-with `queue(B3)`, so it was triggered both by the tick and by B3's reading in the same instant.
-
-**Root cause.** Several threads evaluated the same rule concurrently, on views of the other zone that could be one instant stale.
-
-**Fix.** Time-driven rules remain owned by one zone. Data-driven rules now re-evaluate when any referenced intersection changes, including
-non-owner zones, under a per-rule lock. A non-owner firing is suppressed if the rule already fired from its owner zone at the same event timestamp.
-Scenario replay serializes same-time readings with idle barriers, so replay keeps a stable cross-zone prefix. Direct concurrent producers
-still see processed-so-far snapshots and may race; the engine does not claim globally deterministic command ordering for them.
-
-**Regression tests.** The two `RuleEngineTest` tests above, `RuleEngineTest.ruleOwnershipFollowsTheHomeIntersection`,
-`DemoDeterminismTest` (concurrent log equals sequential log, 40 runs), `MainSmokeTest.sequentialModeGivesTheSameRuleSummary`.
-
-## Bug 3: the race test could not fail
-
-**Symptom.** None, which is the problem. To check that the tests would notice a race, `synchronized` was deleted from
-`Intersection.extendGreen` ("mutation testing"). **All tests still passed.**
-
-**Localization.** The test started 6 threads that each added 1 second ten times. Starting a thread takes far longer than ten additions, so each
-thread finished before the next began: no interleaving ever happened, so no lost update could occur. A test that cannot fail proves nothing.
-
-**Root cause.** Too little contention in the test.
-
-**Fix.**
-1. `IntersectionTest.concurrentGreenChangesAreNeverLost`: 6 threads each do 200 000 x (extend 1 s, shorten 1 s) on an intersection starting mid-range.
-   Any interleaving of *atomic* operations nets to zero and stays far from the limits, so the final value must equal the start; a lost update makes it drift.
-2. Because a stress test can only catch a lost lock *probabilistically* (measured on this machine: a lone unsynchronized `shortenGreen` was caught in
-   2 of 5 runs at 200 000 iterations and 3 of 5 at 600 000), a deterministic **structural test** was added:
-   `everyPublicMethodIsSynchronizedExceptTheFinalIdAccessor` (and the same for `EventJournal`). It mirrors the written thread-safety argument and fails every time.
-3. The journal test's load had to be reduced: `assert checkRep()` in `EventJournal` is O(n) per append, so 160 000 appends took about a minute.
-
-**Verification.** After the fix every mutation of the locking is caught (see the table in `report.md`, section 6).
-
-## Bug 4: a broken invariant kills a worker and the demo hangs
-
-**Symptom.** To see how the system reacts when an invariant *is* broken, the green-time clamp in `Intersection.extendGreen` was deliberately removed
-(a "seeded fault") and the demo was run with assertions on (`-ea`) on a scenario with a long jam at A1. Output:
-
+```text
+[ERROR] traffic.DemoDeterminismTest.sensorLostFiresOnlyWhileB2IsReallySilent -- Time elapsed: 1.437 s <<< FAILURE!
+[ERROR] Tests run: 11, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.173 s <<< FAILURE! -- in traffic.ScenarioReplayerTest
+[ERROR] traffic.ScenarioReplayerTest.withinOneInstantReadingsComeBeforeTicks -- Time elapsed: 0.013 s <<< FAILURE!
+[ERROR]   DemoDeterminismTest.sensorLostFiresOnlyWhileB2IsReallySilent:68 B2 is silent only from 07:03 to 07:05, so it is marked degraded exactly once: [2026-12-05 06:59:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:00:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:01:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:02:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:03:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:07:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:08:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:09:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:10:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:11:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 07:12:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 23:30:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 23:31:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-05 23:32:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-06 05:10:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing), 2026-12-06 05:11:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing)] ==> expected: <1> but was: <16>
+[ERROR]   ScenarioReplayerTest.withinOneInstantReadingsComeBeforeTicks:41 expected: <true> but was: <false>
+[ERROR] Tests run: 216, Failures: 2, Errors: 0, Skipped: 0
 ```
-Exception in thread "ZoneAgentWorker-ZoneA" java.lang.AssertionError
-        at traffic.grid.Intersection.extendGreen(Intersection.java:160)
-        at traffic.grid.SystemGrid.apply(SystemGrid.java:157)
-        at traffic.engine.RuleEngine.fire(RuleEngine.java:159)
-        at traffic.engine.RuleEngine.onReading(RuleEngine.java:114)
-        at traffic.engine.ZoneAgentWorker.run(ZoneAgentWorker.java:48)
+
+### 2. Duplicate cross-zone evaluation
+
+The historical mutation removed the owner-zone predicate from the old `RuleEngine.onReading`. It exposed duplicate evaluations and disagreement between execution modes. The old owner-only test name belongs to that version. Current time-driven rules run on their owning zone, and data-driven rules can react to either dependency. Current replay barriers and per-rule firing bookkeeping address the shipped scenario, with limits described below.
+
+Exact selected terminal lines follow. The baseline transcript has the full recorded output for this run.
+
+```text
+[ERROR] traffic.DemoDeterminismTest.concurrentRunEqualsSequentialRun -- Time elapsed: 0.575 s <<< FAILURE!
+[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.395 s <<< FAILURE! -- in traffic.MainSmokeTest
+[ERROR] traffic.MainSmokeTest.sequentialModeGivesTheSameRuleSummary -- Time elapsed: 0.114 s <<< FAILURE!
+[ERROR] Tests run: 14, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.167 s <<< FAILURE! -- in traffic.RuleEngineTest
+[ERROR] traffic.RuleEngineTest.crossZoneRuleIsEvaluatedOnlyByItsOwnerZone -- Time elapsed: 0.020 s <<< FAILURE!
+[ERROR]   MainSmokeTest.sequentialModeGivesTheSameRuleSummary:41 expected: <
+[ERROR]   RuleEngineTest.crossZoneRuleIsEvaluatedOnlyByItsOwnerZone:88 B1's reading belongs to zone B, which does not own Spillover ==> expected: <1> but was: <2>
+[ERROR] Tests run: 216, Failures: 3, Errors: 0, Skipped: 0
 ```
-and then **nothing**: the program never finished (killed by `timeout`, exit code 124).
 
-**Localization with the runtime assertion.** The `AssertionError` pinpoints the faulty method immediately: it comes from the `assert checkRep()` at the *end*
-of `Intersection.extendGreen`, i.e. that method left the object in a state that violates the representation invariant (green above 90 s). Reading the method
-shows the missing `Math.min(..., MAX_GREEN)`. The hang has a second cause, in the *shipped* code: `ZoneAgentWorker` caught only `RuntimeException`;
-`AssertionError` is an `Error`, so it killed the worker thread. The events still in ZoneA's queue were never processed, `pending` never reached 0, and
-`Agent.awaitIdle()` waited forever.
+### 3. Removed synchronization
 
-**Root cause.** The worker's failure isolation did not cover invariant violations.
+The historical mutation removed `synchronized` from `Intersection.extendGreen`. The stress test observed drift in this run, and the structural test detected the missing modifier. The current structural test covers all public instance methods. Stress outcomes depend on scheduling.
 
-**Fix.** Workers catch `RuntimeException | AssertionError`, report the event to the agent's error list and carry on. `Main` prints every worker error and exits with
-code 1. A small `EventHandler` interface was introduced between the worker and the engine so that this failure path can be tested without a real fault.
+Exact selected terminal lines follow. The baseline transcript has the full recorded output for this run.
 
-**Regression test.** `AgentTest.anInvariantViolationIsReportedAndDoesNotKillTheWorkerOrHangTheAgent` (injects an `AssertionError`; the run must finish and still
-handle the events after the failing one).
+```text
+[ERROR] traffic.IntersectionTest.concurrentGreenChangesAreNeverLost -- Time elapsed: 1.197 s <<< FAILURE!
+[ERROR] traffic.IntersectionTest.everyPublicMethodIsSynchronizedExceptTheFinalIdAccessor -- Time elapsed: 0.009 s <<< FAILURE!
+[ERROR] Failures:
+[ERROR]   IntersectionTest.concurrentGreenChangesAreNeverLost:322 green time drifted: an update was lost, so the methods are not atomic ==> expected: <50> but was: <10>
+[ERROR]   IntersectionTest.everyPublicMethodIsSynchronizedExceptTheFinalIdAccessor:283 extendGreen must be synchronized ==> expected: <true> but was: <false>
+[ERROR] Tests run: 216, Failures: 2, Errors: 0, Skipped: 0
+```
 
----
+### 4. Missing AssertionError handling
 
-## Reproduce it yourself
+The historical mutation narrowed the catch in `ZoneAgentWorker.run` to `RuntimeException`. The injected `AssertionError` could stop the worker, stranding queued work. The current worker reports runtime exceptions and assertion errors and completes delivery accounting. The injected error in this historical test is separate from the actual invariant probe below.
 
-Do this on a scratch branch (`git switch -c scratch/repro`), run `mvn test` (or `scripts/dev-build.sh test`), copy the failing output into this log, then
-`git restore .` to undo the edit. Reproducing the bug yourself and pasting your own terminal output is the evidence the bug-fix sprint asks for.
+Exact selected terminal lines follow. The baseline transcript has the full recorded output for this run.
 
-| Bug | Edit to undo the fix | Tests that fail |
-|---|---|---|
-| 1 | In `ScenarioReplayer.parse`, delete the `events.sort(...)` line | `ScenarioReplayerTest.withinOneInstantReadingsComeBeforeTicks`, `DemoDeterminismTest.sensorLostFiresOnlyWhileB2IsReallySilent` |
-| 2 (historical) | In the former `RuleEngine.onReading` owner-zone filter, delete `ownerZones.get(i).equals(readingZone) && ` | Historical tests named in the original entry. This mutation predates the cross-zone dependency fix below; do not use it as a current reproduction instruction. Current regression: `RuntimeConcurrencyRegressionTest.aRuleDependingOnBothZonesIsRecheckedWhenEitherDependencyChanges`. |
-| 3 | In `Intersection`, delete `synchronized` from `extendGreen` | `IntersectionTest.everyPublicMethodIsSynchronized...` (always) and `concurrentGreenChangesAreNeverLost` (usually) |
+```text
+[ERROR] traffic.AgentTest.anInvariantViolationIsReportedAndDoesNotKillTheWorkerOrHangTheAgent -- Time elapsed: 10.04 s <<< FAILURE!
+[ERROR] Failures:
+[ERROR]   AgentTest.anInvariantViolationIsReportedAndDoesNotKillTheWorkerOrHangTheAgent:125 execution timed out after 10000 ms
+[ERROR] Tests run: 216, Failures: 1, Errors: 0, Skipped: 0
+```
 
-## Runtime concurrency regressions (this task)
+## Earlier runtime regressions
 
-The new `RuntimeConcurrencyRegressionTest` was first run against the old implementation. The exact failure summary was:
+The earlier runtime regression notes record the following failure summary. The complete terminal session for that run is unavailable in the supplied baseline transcript. The current results are captured in [current-tests.txt](evidence/current-tests.txt).
 
 ```text
 Tests run: 5, Failures: 3, Errors: 0, Skipped: 0
@@ -152,8 +92,7 @@ finishes, but `awaitIdle()` still waits for the count belonging to the rejected 
 
 **Root cause.** Validation occurred after `pending.incrementAndGet()`.
 
-**Fix.** Validate and resolve the zone before incrementing. `submit`, `start`, and `close` are synchronized on the agent so lifecycle checks,
-accounting, and queue insertion cannot interleave with shutdown.
+**Fix.** Validate and resolve the zone before incrementing. Submission, startup and the shutdown state transition share the Agent monitor, so lifecycle checks, accounting and insertion cannot interleave with that transition.
 
 **GREEN evidence.** The same test passed in the focused suite (`Failures: 0`, `BUILD SUCCESS`).
 
@@ -219,9 +158,29 @@ global snapshot barrier; a multi-zone condition sees each intersection's newest 
 operations from 80 seconds produce 60 seconds when extend-then-shorten is applied and 80 seconds when shorten-then-extend is applied.
 Intersection synchronization makes each operation atomic; it does not make them commute. General deterministic resolution for arbitrary
 conflicting rules would need a broader event-time command scheduler and is not claimed here.
-| 4 | In `ZoneAgentWorker.run`, change `catch (RuntimeException \| AssertionError e)` to `catch (RuntimeException e)` | `AgentTest.anInvariantViolation...` (fails by timeout) |
 
-To see bug 4 with your own eyes: remove the `Math.min(...)` clamp from `extendGreen`, create a scenario with 12 minutes of a queue of 30 at A1, and run the
-demo with `java -ea`. Then restore the clamp.
+## ADT and DSL regressions now covered
 
-*Add your own bugs below as you find them while working. The best entries come from things that surprise you.*
+These fixes are present in the reviewed source. The current clean suite verifies the regression tests listed below. The supplied 216-test transcript predates these changes and does not supply their earlier failing terminal runs.
+
+| Confirmed defect or contract mismatch | Resolution and current regression |
+|---|---|
+| `Intersection.id()` and `SystemGrid.network()` could return from invalid state without checking the invariant | Public boundary assertions now detect bad green duration or missing grid entries. `CoreAdtInvariantTest` corrupts only fresh local objects. Its journal check separately verifies rejection of a null entry inserted by reflection. |
+| Blank road IDs or zone names could be accepted | `RoadNetwork` validates IDs and zone names. `CoreAdtInvariantTest.roadNetworkRejectsBlankIdentifiersAndZoneNames` checks blank and null inputs. |
+| Lexer skipped an illegal character while leaving the rule executable | `PolicyParser` rejects affected rule spans. `PolicyParserTest` checks recovery on both sides and checks that trailing junk does not invalidate an already complete rule. The current recovery demo also exercises this behavior. |
+| An out-of-range decimal could become infinity in a comparison | `Expr.Compare` requires a finite threshold. `PolicyParserTest.nonFiniteNumericThresholdIsRejected` uses a 400-digit literal. |
+| Lane totals could overflow the `int` sum | `TelemetryRecord` rejects an unrepresentable total. `TelemetryRecordTest.totalQueueMustFitItsIntegerRepresentation` checks adjacent all-maximum-lane counts. |
+| `GridContext` accepted invalid query arguments in some branches | It now checks null IDs, metrics and flags, and rejects a nonpositive count. `PolicyParserTest.gridContextRejectsNullAndInvalidValueArguments` covers the contract. |
+| Null routing endpoints raised the unknown-ID exception | `RouteFinder` now raises `NullPointerException` for null endpoints. `RoadNetworkAndRouteTest.invalidArgumentsRejected` covers both endpoints. |
+
+## Current assertion localization
+
+In a scratch copy, the existing `CoreAdtInvariantTest.intersectionIdChecksTheInvariantUnderItsLock` received diagnostic output only. It constructs a fresh intersection, uses reflection to set `greenSeconds` to 9 and calls `id()`. The private `Intersection.checkRep()` returns false because the lower bound is 10. The stack trace points to the public `assert checkRep()` statement that throws the error.
+
+```text
+Maven test JVM: Intersection assertions enabled = true
+java.lang.AssertionError
+	at traffic.grid.Intersection.id(Intersection.java:120)
+```
+
+The test captures the error and passes. The demo entry point in the scratch copy also printed the assertion status of `Intersection` in the actual demo JVM. See the [assertion transcript](evidence/current-assertions.txt) and [testing guide](testing.md).

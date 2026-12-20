@@ -26,10 +26,10 @@ telemetry (CSV scenario) --> Agent --> ZoneAgentWorker threads --> RuleEngine --
 | UML & architecture | `docs/uml.md` | One diagram per package, plus a sequence diagram of a reading travelling through the system |
 | Defensive contracts | Javadoc on every public method (`Requires:` / `Effects:`, `@param`, `@return`, `@throws`) | Contracts state what is true before and after in declarative terms ("green becomes min(old + seconds, MAX_GREEN)") rather than describing steps |
 | Immutability & defensive copying | `TelemetryRecord`, `Command` (records), `EventLog`, `RoadNetwork` | Data that crosses thread boundaries must not change; immutable objects need no locks. `TelemetryRecord` copies its lane list on the way in (`List.copyOf`) and the stored list is unmodifiable, so no copy is needed on the way out |
-| Equivalence partitioning & boundaries | `src/test/java`, section 6 below | Every numeric contract is tested at each side of each boundary (e.g. `extendGreen` at 60, 61 s from the 30 s start) |
+| Equivalence partitioning & boundaries | `src/test/java`, section 6 below | Representative partitions and boundary cases include `extendGreen` at 59, 60 and 61 s from the 30 s start |
 | Recursive routing | `RouteFinder.shortestRoute` | Emergency routing and detours are naturally "from here, try each neighbour": base cases and a termination proof in section 3.3 |
-| ADTs with AF / RI / `checkRep` | `Intersection`, `RoadNetwork`, `SystemGrid`, `EventJournal` | Each owns an invariant (green within 10-90 s, symmetric roads, ...) and checks it with `assert checkRep()` at the start and end of every public method |
-| Rep-exposure prevention | private fields; copies/unmodifiable views returned; reflection audit test | A caller must never obtain a handle on internal state (section 4.1) |
+| ADTs with AF / RI / `checkRep` | `Intersection`, `RoadNetwork`, `SystemGrid`, `EventJournal` | Each ADT asserts its invariant at public instance method boundaries and after construction |
+| Rep-exposure prevention | private fields; copies/unmodifiable views returned; reflection audit test | Collections are protected by copies or unmodifiable views. The grid explicitly shares its live synchronized intersection ADTs |
 | ANTLR grammar | `TrafficPolicy.g4` | One grammar for 11 rule shapes; precedence of `not > and > or` comes from the order of alternatives |
 | AST & visitor | `Expr`, `Rule`, `PolicyBuilder` | The parse tree mirrors the text; the AST mirrors the *meaning*. The visitor is the only place that knows both |
 | Syntax-error recovery | `PolicyParser` | Errors are collected, never thrown; each rule is isolated, so one bad rule does not stop the others loading |
@@ -96,9 +96,7 @@ Full AF / RI / rep-exposure text is in the Javadoc of each class; the essentials
 
 **`EventJournal`**: append-only list; *RI:* no null entries; `snapshot()` returns an unmodifiable copy.
 
-**`checkRep()`** is private, returns a boolean and is invoked as `assert checkRep();` at the start and end of every public method
-(run with `-ea`; Maven Surefire and `mvn exec:exec` enable it). Tests also call it by reflection after random operation sequences
-(5 000 random steps) to show the invariant survives any sequence of calls.
+**`checkRep()`** is private and returns a boolean. Core ADT methods assert it at entry and on normal exit. Constructors check after initialization, and the static road-network factory checks the constructed result. The suite includes 5,000 sampled operations and isolated corruption tests. The [assertion transcript](evidence/current-assertions.txt) records enabled assertions in the Maven test and demo JVMs.
 
 ### 4.2 Grammar, AST and error recovery
 
@@ -114,7 +112,7 @@ turns their exceptions into messages with line numbers.
 **Recovery:** lexer and parser errors go to an error listener that collects messages instead of printing. After a syntax error
 ANTLR resynchronises, and `PolicyParser` keeps every `ruleDef` whose subtree contains no error node, so rules before and after a
 broken one still load (tested: `First`, broken, `Third` loads `First` and `Third`, and the error names line 2). Unknown
-intersections and duplicate names are reported the same way. A 500-case random token-soup test shows the parser never throws.
+intersections and duplicate names are reported the same way. A 500-case seeded token test checks that its sampled malformed inputs do not cause uncaught exceptions.
 
 ## 5. Phase 3: concurrency
 
@@ -170,47 +168,12 @@ intersections and duplicate names are reported the same way. A 500-case random t
 
 ## 6. Testing
 
-230 JUnit 5 tests (`mvn clean test`, after the final concurrency verification).
-
-**Black-box, by equivalence partitioning and boundary values** (derived from the contracts). Example, `Intersection.extendGreen(seconds)`
-from the default 30 s:
-
-| Partition | Representative / boundary values | Expected |
-|---|---|---|
-| invalid | 0, -1, `Integer.MIN_VALUE` | `IllegalArgumentException`, state unchanged |
-| normal | 1, 10, 59 | green grows by that much |
-| reaches the limit exactly | 60 | 90 s |
-| beyond the limit | 61, 1000, `Integer.MAX_VALUE` | 90 s (clamped; the large value checks for overflow) |
-
-`TelemetryRecord`: id (valid, blank, null), lanes (valid, empty, null, null element, -1, 0, 10 000, 10 001), speed (-0.1, 0, 200, 200.1, NaN,
-infinity), timestamp (valid, null). Each shipped rule is tested where it fires, where it must not, and at every number and time boundary
-(`queue` 20 vs 21, silence 30 vs 31 s, 06:59:59 / 07:00 / 09:29:59 / 09:30, 22:59 / 23:00 / 04:59 / 05:00, ...).
-
-**White-box:** invariant after 5 000 random operations; rep-exposure audit by reflection; defensive-copy and unmodifiable-view tests.
-
-**Mutation testing.** To check that the tests can actually fail, we broke the code on purpose in a scratch copy and ran the suite:
-
-| Deliberate fault | Caught by |
-|---|---|
-| `>` behaves like `>=` | 7 tests (rule boundaries) |
-| no defensive copy in `TelemetryRecord` | `constructorMakesDefensiveCopy` |
-| midnight wrap of a time window broken | 9 tests |
-| route search forgets to backtrack | 2 tests |
-| route search ignores blocked intersections | 3 tests |
-| green clamp at the maximum removed | 7 tests |
-| `synchronized` removed from `extendGreen` | stress test (usually) and structural test (always) |
-| `synchronized` removed from `shortenGreen`, `latest()` | structural test |
-| `synchronized` removed from `record()` / `EventJournal.append` | structural tests, and the reader-writer / journal stress tests |
-| rule ownership removed | 3 tests (bug 2 returns) |
-| readings no longer sorted before ticks | 2 tests (bug 1 returns) |
-| worker no longer survives `AssertionError` | regression test (bug 4 returns) |
-
-The first attempt at the `synchronized` mutation was **not** caught; that led to bug 3 and the stronger tests.
+The [testing guide](testing.md) maps the current JUnit suite to requirements, input partitions, boundary values and actual results. The [clean Maven transcript](evidence/current-tests.txt) records the current test count. The [bug log](bug-log.md) distinguishes historical mutation reproductions from current tests and the isolated invariant assertion probe.
 
 ## 7. Limitations and future work
 
 * The routing is exhaustive search: fine for 6 intersections, not for a real city.
-* Rules are level-triggered and have no priorities; conflicts are resolved by clamping. An `else` branch or priorities would be the next language feature (deliberately not added: language creep).
-* A cross-zone *read* can lag by one instant. A rule that needs a perfectly consistent view across zones would need a stronger (slower) protocol.
+* Rules are level-triggered and have no priorities. Clamping preserves green-time limits while conflicts remain order-dependent. An `else` branch or priorities would be the next language feature (deliberately not added: language creep).
+* Independent producers can observe a mixture of processed readings across zones. Replay uses barriers for the ordered scenario, and independent producers have no global event-time snapshot.
 * The demo scenario is scripted; the agent has no sensors. The `Event` / `EventHandler` seam is where a real feed would plug in.
 * Time zone is fixed (`Asia/Karachi`).

@@ -1,0 +1,161 @@
+$ mvn -B -Dstyle.color=never -q compile exec:exec
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by com.google.common.util.concurrent.AbstractFuture$UnsafeAtomicHelper (file:/usr/share/maven/lib/guava.jar)
+WARNING: Please consider reporting this to the maintainers of class com.google.common.util.concurrent.AbstractFuture$UnsafeAtomicHelper
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+SmartTraffic agent
+Rules: 11 loaded from rules/traffic.rules, 0 problem(s)
+Scenario: 137 events from scenarios/demo.csv (one worker thread per zone: [ZoneA, ZoneB])
+
+== Command log (commands that changed something; --verbose shows all) ==
+2026-12-05 07:00:00 [RushHour] useCycle(A1, long) -> A1 now runs the LONG cycle
+2026-12-05 07:01:00 [Gridlock] alert("Congestion at A3") -> ALERT: Congestion at A3
+2026-12-05 07:01:00 [Spillover] extendGreen(A1, 10) -> A1 green 30s -> 40s
+2026-12-05 07:02:00 [HeavyQueue] extendGreen(A1, 15) -> A1 green 40s -> 55s
+2026-12-05 07:02:00 [Pedestrian] addWalkPhase(A2) -> A2 walk phase added (total 1)
+2026-12-05 07:03:00 [Accident] alert("Accident at B1 - detour issued") -> ALERT: Accident at B1 - detour issued
+2026-12-05 07:03:00 [Accident] reroute(A1, B3) -> detour A1 -> A2 -> A3 -> B3 avoiding B1
+2026-12-05 07:03:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing)
+2026-12-05 07:04:00 [Accident] alert("Accident at B1 - detour issued") -> ALERT: Accident at B1 - detour issued
+2026-12-05 07:04:00 [Accident] reroute(A1, B3) -> detour A1 -> A2 -> A3 -> B3 avoiding B1
+2026-12-05 07:06:00 [Ambulance] clearRoute(A1, B3) -> priority route A1 -> A2 -> A3 -> B3 (+30s green each)
+2026-12-05 07:11:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 85s -> 75s
+2026-12-05 07:12:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 75s -> 65s
+2026-12-05 23:30:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 65s -> 55s
+2026-12-05 23:30:00 [NightMode] flashingYellow(B3) -> B3 now flashing yellow
+2026-12-05 23:31:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 55s -> 45s
+2026-12-05 23:32:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 45s -> 35s
+2026-12-06 05:10:00 [WakeUp] resume(B3) -> B3 resumed normal operation
+
+== Rule summary ==
+rule            fired  effective
+HeavyQueue          1          1
+LightQueue          5          5
+Ambulance           1          1
+SensorLost          3          1
+Accident            4          4
+Gridlock            1          1
+RushHour           13          1
+Pedestrian          1          1
+NightMode           3          1
+Spillover           1          1
+WakeUp             17          1
+
+== Final state ==
+A1[green=35s, cycle=LONG, mode=NORMAL, walkPhases=0]
+A2[green=60s, cycle=NORMAL, mode=NORMAL, walkPhases=1]
+A3[green=60s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B1[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B2[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B3[green=60s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+
+Limits: green time is always kept within 10-90s by Intersection.
+
+$ java -ea -cp "$cp" traffic.engine.Main rules/traffic.rules scenarios/demo.csv --verbose
+
+$ java -ea -cp "$cp" traffic.engine.Main rules/traffic.rules scenarios/demo.csv --verbose --sequential
+$ diff -u <(sed -n "/== Command log/,$ p" concurrent.txt) <(sed -n "/== Command log/,$ p" sequential.txt)
+Comparison exit status: 0
+
+$ diff -u rules/traffic.rules "$scratch/experiments/high.rules"
+--- rules/traffic.rules	2026-12-20 00:58:52.052113535 +0500
++++ /tmp/smart-traffic-evidence.dXAz1n/experiments/high.rules	2026-12-20 21:04:43.182300680 +0500
+@@ -3,7 +3,7 @@
+ // All matching rules fire, in the order they appear in this file.
+ 
+ // 1. Threshold + duration: a persistent long queue gets more green.
+-rule HeavyQueue when queue(A1) > 20 for 3 readings then extendGreen(A1, 15);
++rule HeavyQueue when queue(A1) > 30 for 3 readings then extendGreen(A1, 15);
+ 
+ // 2. Threshold + duration: a persistently short queue gives green back.
+ rule LightQueue when queue(A1) < 5 for 5 readings then shortenGreen(A1, 10);
+$ mvn -B -Dstyle.color=never -q compile exec:exec -Drules="$scratch/experiments/high.rules"
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by com.google.common.util.concurrent.AbstractFuture$UnsafeAtomicHelper (file:/usr/share/maven/lib/guava.jar)
+WARNING: Please consider reporting this to the maintainers of class com.google.common.util.concurrent.AbstractFuture$UnsafeAtomicHelper
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+SmartTraffic agent
+Rules: 11 loaded from /tmp/smart-traffic-evidence.dXAz1n/experiments/high.rules, 0 problem(s)
+Scenario: 137 events from scenarios/demo.csv (one worker thread per zone: [ZoneA, ZoneB])
+
+== Command log (commands that changed something; --verbose shows all) ==
+2026-12-05 07:00:00 [RushHour] useCycle(A1, long) -> A1 now runs the LONG cycle
+2026-12-05 07:01:00 [Gridlock] alert("Congestion at A3") -> ALERT: Congestion at A3
+2026-12-05 07:01:00 [Spillover] extendGreen(A1, 10) -> A1 green 30s -> 40s
+2026-12-05 07:02:00 [Pedestrian] addWalkPhase(A2) -> A2 walk phase added (total 1)
+2026-12-05 07:03:00 [Accident] alert("Accident at B1 - detour issued") -> ALERT: Accident at B1 - detour issued
+2026-12-05 07:03:00 [Accident] reroute(A1, B3) -> detour A1 -> A2 -> A3 -> B3 avoiding B1
+2026-12-05 07:03:00 [SensorLost] markDegraded(B2) -> B2 marked degraded (fixed timing)
+2026-12-05 07:04:00 [Accident] alert("Accident at B1 - detour issued") -> ALERT: Accident at B1 - detour issued
+2026-12-05 07:04:00 [Accident] reroute(A1, B3) -> detour A1 -> A2 -> A3 -> B3 avoiding B1
+2026-12-05 07:06:00 [Ambulance] clearRoute(A1, B3) -> priority route A1 -> A2 -> A3 -> B3 (+30s green each)
+2026-12-05 07:11:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 70s -> 60s
+2026-12-05 07:12:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 60s -> 50s
+2026-12-05 23:30:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 50s -> 40s
+2026-12-05 23:30:00 [NightMode] flashingYellow(B3) -> B3 now flashing yellow
+2026-12-05 23:31:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 40s -> 30s
+2026-12-05 23:32:00 [LightQueue] shortenGreen(A1, 10) -> A1 green 30s -> 20s
+2026-12-06 05:10:00 [WakeUp] resume(B3) -> B3 resumed normal operation
+
+== Rule summary ==
+rule            fired  effective
+HeavyQueue          0          0   <- never fired
+LightQueue          5          5
+Ambulance           1          1
+SensorLost          3          1
+Accident            4          4
+Gridlock            1          1
+RushHour           13          1
+Pedestrian          1          1
+NightMode           3          1
+Spillover           1          1
+WakeUp             17          1
+
+== Final state ==
+A1[green=20s, cycle=LONG, mode=NORMAL, walkPhases=0]
+A2[green=60s, cycle=NORMAL, mode=NORMAL, walkPhases=1]
+A3[green=60s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B1[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B2[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B3[green=60s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+
+Limits: green time is always kept within 10-90s by Intersection.
+
+$ cat -n "$scratch/experiments/recovery.rules"
+     1	rule First when pedestrian(A2) then alert("first valid rule ran");
+     2	rule BadSyntax when queue(A1) > then extendGreen(A1, 5);
+     3	rule BadLexer when queue(A1) > @0 then alert("corrupted rule ran");
+     4	rule Ghost when queue(Z9) > 1 then alert("unknown intersection");
+     5	rule Last when accident(B1) then alert("last valid rule ran");
+$ mvn -B -Dstyle.color=never -q compile exec:exec -Drules="$scratch/experiments/recovery.rules"
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by com.google.common.util.concurrent.AbstractFuture$UnsafeAtomicHelper (file:/usr/share/maven/lib/guava.jar)
+WARNING: Please consider reporting this to the maintainers of class com.google.common.util.concurrent.AbstractFuture$UnsafeAtomicHelper
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+SmartTraffic agent
+Rules: 2 loaded from /tmp/smart-traffic-evidence.dXAz1n/experiments/recovery.rules, 3 problem(s)
+  ! line 2:32 syntax error: missing NUMBER at 'then'
+  ! line 3:31 syntax error: token recognition error at: '@'
+  ! line 4: rule 'Ghost': unknown intersection 'Z9'
+Scenario: 137 events from scenarios/demo.csv (one worker thread per zone: [ZoneA, ZoneB])
+
+== Command log (commands that changed something; --verbose shows all) ==
+2026-12-05 07:02:00 [First] alert("first valid rule ran") -> ALERT: first valid rule ran
+2026-12-05 07:03:00 [Last] alert("last valid rule ran") -> ALERT: last valid rule ran
+2026-12-05 07:04:00 [Last] alert("last valid rule ran") -> ALERT: last valid rule ran
+
+== Rule summary ==
+rule            fired  effective
+First               1          1
+Last                2          2
+
+== Final state ==
+A1[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+A2[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+A3[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B1[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B2[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+B3[green=30s, cycle=NORMAL, mode=NORMAL, walkPhases=0]
+
+Limits: green time is always kept within 10-90s by Intersection.
+All demo runs exited with status 0.
