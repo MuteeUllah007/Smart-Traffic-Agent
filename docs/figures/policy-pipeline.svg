@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 670 209" role="img">
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L7 4 L0 8 Z" fill="black"/></marker></defs>
+<rect width="670" height="209" fill="white"/>
+<g fill="none" stroke="black" stroke-width="1.25" marker-end="url(#arrow)">
+<path d="M128 34 H153"/>
+<path d="M298 34 H323"/>
+<path d="M478 34 H503"/>
+<path d="M580 54 V84"/>
+<path d="M503 105 H478"/>
+<path d="M323 105 H298"/>
+<path d="M225 126 V154"/>
+<path d="M298 175 H323"/>
+</g><g font-family="Liberation Serif, serif" font-size="17" text-anchor="middle">
+<rect x="12" y="14" width="116" height="40" fill="#f6f6f6" stroke="black"/>
+<text x="70.0" y="39.0">Policy text</text>
+<rect x="153" y="14" width="145" height="40" fill="#f6f6f6" stroke="black"/>
+<text x="225.5" y="39.0">TrafficPolicyLexer</text>
+<rect x="323" y="14" width="155" height="40" fill="#f6f6f6" stroke="black"/>
+<text x="400.5" y="39.0">CommonTokenStream</text>
+<rect x="503" y="14" width="155" height="40" fill="#f6f6f6" stroke="black"/>
+<text x="580.5" y="39.0">TrafficPolicyParser</text>
+<rect x="503" y="84" width="155" height="42" fill="#f6f6f6" stroke="black"/>
+<text x="580.5" y="101.0">ProgramContext</text>
+<text x="580.5" y="119.0">Parse tree</text>
+<rect x="323" y="84" width="155" height="42" fill="#f6f6f6" stroke="black"/>
+<text x="400.5" y="101.0">PolicyBuilder</text>
+<text x="400.5" y="119.0">visitRuleDef()</text>
+<rect x="153" y="84" width="145" height="42" fill="#f6f6f6" stroke="black"/>
+<text x="225.5" y="110.0">Semantic validation</text>
+<rect x="153" y="154" width="145" height="42" fill="#f6f6f6" stroke="black"/>
+<text x="225.5" y="171.0">ParseResult</text>
+<text x="225.5" y="189.0">Rules + diagnostics</text>
+<rect x="323" y="154" width="155" height="42" fill="#f6f6f6" stroke="black"/>
+<text x="400.5" y="180.0">RuleEngine</text>
+<text x="382" y="148" font-size="15">Accepted rules</text>
+</g></svg>
