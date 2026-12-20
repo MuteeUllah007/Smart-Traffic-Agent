@@ -33,10 +33,9 @@ order of events was wrong (invariants cannot catch ordering bugs; tests and logs
 
 **Root cause.** Nothing guaranteed that a tick at time T is processed after the readings at time T.
 
-**Fix.**
-1. `ScenarioReplayer.parse` sorts events so that, within one instant, readings come before ticks.
-2. `Agent.submit` copies each tick into **every** zone's queue; each zone's FIFO queue then guarantees the tick is handled after that
-   zone's readings of the same instant, and each zone evaluates only its own rules (see bug 2).
+**Fix.** `ScenarioReplayer.parse` keeps readings before ticks, and `ScenarioReplayer.replay` now waits for the workers after each
+same-time reading before submitting the next reading or any tick. The global idle barrier matters because per-zone FIFO order does not
+order work across zones.
 
 **Regression tests.** `ScenarioReplayerTest.withinOneInstantReadingsComeBeforeTicks`, `DemoDeterminismTest` (both tests).
 
@@ -55,9 +54,10 @@ with `queue(B3)`, so it was triggered both by the tick and by B3's reading in th
 
 **Root cause.** Several threads evaluated the same rule concurrently, on views of the other zone that could be one instant stale.
 
-**Fix.** *Rule ownership*: each rule is evaluated only by the worker of its home intersection's zone
-(`Rule.homeIntersection`, `RuleEngine.ownerZones`), and a rule is either *data-driven* (re-checked on readings in its zone) or
-*time-driven* (re-checked on ticks), never both. One thread evaluates each rule, in order, so no duplicates and no stale cross-zone trigger.
+**Fix.** Time-driven rules remain owned by one zone. Data-driven rules now re-evaluate when any referenced intersection changes, including
+non-owner zones, under a per-rule lock. A non-owner firing is suppressed if the rule already fired from its owner zone at the same event timestamp.
+Scenario replay serializes same-time readings with idle barriers, so replay keeps a stable cross-zone prefix. Direct concurrent producers
+still see processed-so-far snapshots and may race; the engine does not claim globally deterministic command ordering for them.
 
 **Regression tests.** The two `RuleEngineTest` tests above, `RuleEngineTest.ruleOwnershipFollowsTheHomeIntersection`,
 `DemoDeterminismTest` (concurrent log equals sequential log, 40 runs), `MainSmokeTest.sequentialModeGivesTheSameRuleSummary`.
@@ -121,8 +121,104 @@ Do this on a scratch branch (`git switch -c scratch/repro`), run `mvn test` (or 
 | Bug | Edit to undo the fix | Tests that fail |
 |---|---|---|
 | 1 | In `ScenarioReplayer.parse`, delete the `events.sort(...)` line | `ScenarioReplayerTest.withinOneInstantReadingsComeBeforeTicks`, `DemoDeterminismTest.sensorLostFiresOnlyWhileB2IsReallySilent` |
-| 2 | In `RuleEngine.onReading`, delete `ownerZones.get(i).equals(readingZone) && ` from the `if` | `RuleEngineTest.crossZoneRuleIsEvaluatedOnlyByItsOwnerZone`, `DemoDeterminismTest.concurrentRunEqualsSequentialRun`, `MainSmokeTest.sequentialModeGivesTheSameRuleSummary` |
+| 2 (historical) | In the former `RuleEngine.onReading` owner-zone filter, delete `ownerZones.get(i).equals(readingZone) && ` | Historical tests named in the original entry. This mutation predates the cross-zone dependency fix below; do not use it as a current reproduction instruction. Current regression: `RuntimeConcurrencyRegressionTest.aRuleDependingOnBothZonesIsRecheckedWhenEitherDependencyChanges`. |
 | 3 | In `Intersection`, delete `synchronized` from `extendGreen` | `IntersectionTest.everyPublicMethodIsSynchronized...` (always) and `concurrentGreenChangesAreNeverLost` (usually) |
+
+## Runtime concurrency regressions (this task)
+
+The new `RuntimeConcurrencyRegressionTest` was first run against the old implementation. The exact failure summary was:
+
+```text
+Tests run: 5, Failures: 3, Errors: 0, Skipped: 0
+RuntimeConcurrencyRegressionTest.closeAccountsForQueuedEventsAndAwaitIdleReturns: execution timed out after 1000 ms
+RuntimeConcurrencyRegressionTest.invalidReadingDoesNotPoisonAwaitIdleOrPreventLaterValidWork: execution timed out after 2000 ms
+RuntimeConcurrencyRegressionTest.aRuleDependingOnBothZonesIsRecheckedWhenEitherDependencyChanges: expected: <1> but was: <0>
+```
+
+After the fixes, the first focused GREEN run reported:
+
+```text
+Tests run: 7, Failures: 0, Errors: 0, Skipped: 0
+BUILD SUCCESS
+```
+
+### Invalid submission leaks the idle count
+
+**Symptom.** An unknown intersection throws from `RoadNetwork.zoneOf()` after `Agent.submit()` has incremented `pending`. Later valid work
+finishes, but `awaitIdle()` still waits for the count belonging to the rejected reading.
+
+**Reproduction.** `RuntimeConcurrencyRegressionTest.invalidReadingDoesNotPoisonAwaitIdleOrPreventLaterValidWork` submits `Z9`, then valid
+`A1` work, and awaits with a two-second bound. RED was `execution timed out after 2000 ms` at `Agent.awaitIdle`.
+
+**Root cause.** Validation occurred after `pending.incrementAndGet()`.
+
+**Fix.** Validate and resolve the zone before incrementing. `submit`, `start`, and `close` are synchronized on the agent so lifecycle checks,
+accounting, and queue insertion cannot interleave with shutdown.
+
+**GREEN evidence.** The same test passed in the focused suite (`Failures: 0`, `BUILD SUCCESS`).
+
+### Shutdown leaves queued work counted
+
+**Symptom.** `close()` interrupted workers but did not remove or account for events left in their queues. `awaitIdle()` could wait forever.
+
+**Reproduction.** `RuntimeConcurrencyRegressionTest.closeAccountsForQueuedEventsAndAwaitIdleReturns` uses latches to hold one in-flight event,
+queues another, closes the agent, then bounds `awaitIdle()` to one second. RED was `execution timed out after 1000 ms` at `Agent.awaitIdle`.
+
+**Root cause.** Shutdown stopped workers without decrementing the pending count for queued events, and the old two-second join did not define
+completion of in-flight work.
+
+**Fix.** Shutdown is serialized with submission. It drains queued deliveries and accounts each as cancelled, interrupts workers, and waits
+for in-flight handlers to return. Submissions after shutdown are rejected. A custom handler that ignores interruption can still delay close.
+
+**GREEN evidence.** The bounded shutdown test and a 40-iteration barrier race among `start`, `submit`, and `close` pass in the focused suite.
+
+### Close held the lifecycle monitor while joining workers
+
+**Symptom.** `Agent.close()` was a synchronized method and joined workers while holding the Agent monitor. A worker handler that tried a lifecycle call while responding to interruption could block on that monitor while close waited for the worker.
+
+**Reproduction.** `RuntimeConcurrencyRegressionTest.closeDoesNotHoldLifecycleMonitorWhileWaitingForWorkers` checks the public method's synchronization contract. Before the fix, the exact failure was `close must release the lifecycle monitor before joining workers ==> expected: <false> but was: <true>`.
+
+**Fix.** `close()` now serializes the closed-state transition, queue draining and worker interruption in a synchronized block, snapshots the workers, then releases the monitor before joining them. Repeated concurrent calls still join the same worker snapshot.
+
+**GREEN evidence.** The focused close-monitor and cross-zone overlap tests passed: `Tests run: 2, Failures: 0, Errors: 0, Skipped: 0`.
+
+**Worker-callback restriction.** A worker callback cannot call `Agent.close()`: it would join itself, and callbacks closing from both zones
+could wait for each other. `close()` now detects a calling worker under the lifecycle monitor and throws `IllegalStateException` before
+changing the lifecycle state. `RuntimeConcurrencyRegressionTest.workerCallbackCannotCloseItsOwnAgent` verifies the rejection and that
+subsequent work is still accepted before an external close.
+
+### Data-driven rule misses a non-owner dependency change
+
+**Symptom.** A rule reading A1 and B1 is owned by ZoneA. If A1 is read while the condition is false and B1's later reading makes it true,
+the old owner-zone filter skips the B1-triggered evaluation.
+
+**Reproduction.** `RuntimeConcurrencyRegressionTest.aRuleDependingOnBothZonesIsRecheckedWhenEitherDependencyChanges` submits qualifying A1
+then B1 readings. RED was `expected: <1> but was: <0>` for the resulting journal entry count.
+
+**Root cause.** `RuleEngine.onReading()` required both a matching dependency and that the reading zone equal the rule's owner zone.
+
+**Fix.** Data-driven rules re-evaluate for any referenced reading. A per-rule lock prevents simultaneous evaluation. A second successful
+cross-zone evaluation after an owner-zone success at the same event timestamp is suppressed; repeated owner-zone readings remain separate
+evaluations, including for-N readings.
+
+**GREEN evidence.** The cross-zone test passed in the focused suite, and the existing 40-run default-demo comparison passed after ordered
+replay barriers were added.
+
+The pre-existing `RuleEngineTest.crossZoneRuleIsEvaluatedOnlyByItsOwnerZone` encoded the faulty behavior. The first full suite after the
+implementation reported `expected: <1> but was: <2>` for a later B1 dependency change. It was updated to assert the newly required
+cross-zone re-evaluation, not weakened: the owner-zone event fires once, and a distinct later B1 event fires once more.
+
+### Event-time ordering and command-order limits
+
+**Finding.** A per-zone FIFO does not establish a global barrier: a tick in ZoneA can be dequeued while ZoneB is still handling a reading
+from the same event time. `ScenarioReplayer` now waits for idle after each same-time reading and then submits ticks. This gives replay an
+ordered global prefix and keeps the 40-run default demo comparison passing. Direct concurrent `Agent.submit()` calls intentionally have no
+global snapshot barrier; a multi-zone condition sees each intersection's newest processed value, which can form a mixed prefix.
+
+**Command-order evidence.** `RuntimeConcurrencyRegressionTest.clampedGreenExtensionsAndShorteningsAreNotCommutative` shows the same valid
+operations from 80 seconds produce 60 seconds when extend-then-shorten is applied and 80 seconds when shorten-then-extend is applied.
+Intersection synchronization makes each operation atomic; it does not make them commute. General deterministic resolution for arbitrary
+conflicting rules would need a broader event-time command scheduler and is not claimed here.
 | 4 | In `ZoneAgentWorker.run`, change `catch (RuntimeException \| AssertionError e)` to `catch (RuntimeException e)` | `AgentTest.anInvariantViolation...` (fails by timeout) |
 
 To see bug 4 with your own eyes: remove the `Math.min(...)` clamp from `extendGreen`, create a scenario with 12 minutes of a queue of 30 at A1, and run the

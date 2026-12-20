@@ -20,35 +20,44 @@ import java.util.Objects;
  * The agent's brain: <b>sense</b> (take in a reading), <b>decide</b> (evaluate the rules that could have changed) and
  * <b>act</b> (apply the resulting commands and log them).
  *
- * <p><b>Rule ownership.</b> Every rule is owned by exactly one zone: the zone of its home intersection
- * ({@link Rule#homeIntersection()}); a rule with no intersection at all belongs to the alphabetically first zone. Only
- * that zone's worker ever evaluates the rule. This guarantees that a rule is evaluated by one thread at a time, in a
- * well-defined order, and never fires twice for one instant because two zones noticed the same change.
+ * <p><b>Rule ownership.</b> Time-driven rules are owned by exactly one zone: the zone of their home intersection
+ * ({@link Rule#homeIntersection()}); a rule with no intersection at all belongs to the alphabetically first zone.
+ * Data-driven rules are re-evaluated when a reading changes any intersection in their condition, including a
+ * non-owner zone. A per-rule lock prevents simultaneous evaluation of the same rule while allowing different rules
+ * and zones to continue in parallel. Readings in a rule's owner zone remain distinct triggers (including for-N readings).
+ * If an owner-zone reading already fired the rule at a timestamp, a non-owner reading at that same timestamp does not
+ * fire it a second time. Direct concurrent producers can deliver the non-owner reading first; that case remains
+ * processed-so-far and order-dependent.
  *
  * <p><b>When a rule is evaluated.</b>
  * <ul>
- *   <li><i>Data-driven</i> rules (no time window, no silence): when a reading arrives for an intersection the rule
- *       reads and that lies in the rule's zone.</li>
+ *   <li><i>Data-driven</i> rules (no time window, no silence): when a reading arrives for any intersection the rule
+ *       reads.</li>
  *   <li><i>Time-driven</i> rules (time window or silence): on each clock tick.</li>
  * </ul>
- * A rule can read intersections of other zones; it then sees their newest reading <i>as processed so far</i>, which may
- * lag by one instant. Rules are <i>level-triggered</i>: while a condition stays true, each evaluation fires the rule
+ * A rule can read intersections of other zones; it sees their newest reading <i>as processed so far</i>. Scenario replay
+ * places a barrier before time ticks, so ticks see all same-time readings, but concurrent data-driven evaluations can
+ * still observe different processing prefixes across zones. Rules are <i>level-triggered</i>: while a condition stays true, each evaluation fires the rule
  * again, so commands are written to be safe to repeat (green time is clamped, modes are idempotent). Matching rules
  * run in file order.
  *
- * <p><b>Thread safety argument.</b> The engine is immutable after construction (final fields, unmodifiable lists). All
+ * <p><b>Thread safety argument.</b> Rules and ownership metadata are immutable after construction. Per-rule locks
+ * serialize evaluation and command application for each data-driven rule; different rules can run concurrently. All
  * shared mutable state it touches lives in {@link SystemGrid} (thread-safe, see its argument) and
  * {@link EventJournal} (synchronized). So methods may be called from several threads at once (one per zone). A rule's
- * check-then-act is not atomic as a whole (a worker in another zone may change an intersection between the check and
- * the action); that is acceptable because each command is individually atomic and every command preserves every
- * invariant.
+ * check-then-act is not atomic with unrelated rules, and commands from different rules may interleave. Each individual
+ * intersection operation is atomic and preserves its invariant, but conflicting commands can produce order-dependent
+ * valid states.
  */
 public final class RuleEngine {
     private final List<Rule> rules;
     private final List<String> ownerZones;     // ownerZones.get(i) is the zone that owns rules.get(i)
+    private final List<Object> ruleLocks;
     private final SystemGrid grid;
     private final EventJournal journal;
     private final ZoneId zone;
+    private final Instant[] lastCrossZoneFireAt;
+    private final String[] lastCrossZoneFireZone;
 
     /**
      * Requires all arguments non-null. Effects: an engine that evaluates {@code rules} against {@code grid},
@@ -72,6 +81,11 @@ public final class RuleEngine {
             owners.add(r.homeIntersection().filter(network::contains).map(network::zoneOf).orElse(firstZone));
         }
         this.ownerZones = List.copyOf(owners);
+        List<Object> locks = new ArrayList<>(this.rules.size());
+        for (int i = 0; i < this.rules.size(); i++) locks.add(new Object());
+        this.ruleLocks = List.copyOf(locks);
+        this.lastCrossZoneFireAt = new Instant[this.rules.size()];
+        this.lastCrossZoneFireZone = new String[this.rules.size()];
     }
 
     /** @return the rules in evaluation order; unmodifiable */
@@ -90,8 +104,8 @@ public final class RuleEngine {
     }
 
     /**
-     * Handles a sensor reading: stores it, evaluates the data-driven rules owned by the reading's zone that read its
-     * intersection, applies and logs their commands.
+ * Handles a sensor reading: stores it, evaluates the data-driven rules that read its intersection (including rules
+ * whose home intersection belongs to another zone), then applies and logs their commands.
      *
      * <p>Requires: {@code reading} is for an intersection of the grid and not older than that intersection's newest
      * reading. Effects: the grid contains the reading; every command of every triggered, matching rule has been
@@ -110,8 +124,19 @@ public final class RuleEngine {
         List<EventLog> produced = new ArrayList<>();
         for (int i = 0; i < rules.size(); i++) {
             Rule rule = rules.get(i);
-            if (!rule.timeDriven() && ownerZones.get(i).equals(readingZone) && rule.dependsOn(reading.intersectionId())) {
-                fire(rule, ctx, produced);
+            if (!rule.timeDriven() && rule.dependsOn(reading.intersectionId())) {
+                synchronized (ruleLocks.get(i)) {
+                    // A multi-zone rule can be notified by both workers for different dependencies at the
+                    // same event time. Preserve distinct same-zone readings (including for-N semantics), but
+                    // do not fire a second time solely because another zone reported that same instant.
+                    if (reading.timestamp().equals(lastCrossZoneFireAt[i])
+                            && !readingZone.equals(ownerZones.get(i))
+                            && ownerZones.get(i).equals(lastCrossZoneFireZone[i])) continue;
+                    if (fire(rule, ctx, produced)) {
+                        lastCrossZoneFireAt[i] = reading.timestamp();
+                        lastCrossZoneFireZone[i] = readingZone;
+                    }
+                }
             }
         }
         return List.copyOf(produced);
@@ -154,12 +179,14 @@ public final class RuleEngine {
         return List.copyOf(produced);
     }
 
-    private void fire(Rule rule, Context ctx, List<EventLog> produced) {
-        for (Command command : rule.evaluate(ctx)) {
+    private boolean fire(Rule rule, Context ctx, List<EventLog> produced) {
+        List<Command> commands = rule.evaluate(ctx);
+        for (Command command : commands) {
             SystemGrid.Outcome outcome = grid.apply(command);
             EventLog entry = new EventLog(ctx.now(), rule.name(), command, outcome.effective(), outcome.text());
             journal.append(entry);
             produced.add(entry);
         }
+        return !commands.isEmpty();
     }
 }
