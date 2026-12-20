@@ -1,0 +1,106 @@
+@page {
+  size: A4;
+  margin: 25.4mm;
+  @bottom-center {
+    content: counter(page);
+    font: 12pt "Times New Roman", "Liberation Serif", serif;
+  }
+}
+
+@page front {
+  @bottom-center { content: none; }
+}
+
+html { color: #000; background: #fff; }
+body {
+  font: 12pt/1.18 "Times New Roman", "Liberation Serif", serif;
+  color: #000;
+  background: #fff;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+p { text-align: justify; margin: 0 0 7pt; orphans: 3; widows: 3; }
+h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+h1 {
+  font-size: 17pt;
+  text-align: center;
+  text-decoration: underline;
+  margin: 19pt 0 10pt;
+}
+h2, h3, h4, h5, h6 { text-align: left; font-size: 12pt; font-weight: bold; margin: 13pt 0 5pt; }
+.numbered-subsection { font-size: 14pt; }
+a { color: inherit; text-decoration: underline; }
+li { margin-bottom: 3pt; }
+
+pre, code { font-family: "Courier New", "Liberation Mono", monospace; font-size: 9pt; font-weight: bold; }
+pre {
+  border: 0.6pt solid black;
+  padding: 8pt;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 8pt 0 10pt;
+  break-inside: avoid;
+}
+code { overflow-wrap: anywhere; }
+p:has(+ pre) { break-after: avoid; }
+.report-appendix h3 { margin: 6pt 0 3pt; }
+.report-appendix pre { line-height: 1.05; padding: 4pt 6pt; margin: 3pt 0 6pt; }
+table { border-collapse: collapse; width: 100%; margin: 8pt 0 12pt; }
+th, td { border: 0.55pt solid black; padding: 4pt 5pt; vertical-align: middle; text-align: center !important; overflow-wrap: anywhere; }
+th { background: #393939; color: white; font-weight: bold; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+.mutation-table table { table-layout: fixed; }
+.mutation-table col:nth-child(1) { width: 29% !important; }
+.mutation-table col:nth-child(2) { width: 13% !important; }
+.mutation-table col:nth-child(3) { width: 58% !important; }
+.mutation-table th:nth-child(1) { width: 29%; }
+.mutation-table th:nth-child(2) { width: 13%; }
+.mutation-table th:nth-child(3) { width: 58%; }
+td p, th p { margin: 0; text-align: center; }
+.syllabus-table table { table-layout: fixed; }
+.syllabus-table col:nth-child(1) { width: 26% !important; }
+.syllabus-table col:nth-child(2) { width: 17% !important; }
+.syllabus-table col:nth-child(3) { width: 57% !important; }
+
+figure { margin: 12pt auto; text-align: center; break-inside: avoid; }
+img {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border: 0.55pt solid #000;
+}
+figcaption { text-align: center; margin: 5pt 0 0; font-size: 11pt; }
+
+.cover, .report-toc { page: front; break-after: page; }
+.cover { text-align: center; }
+.cover p { text-align: center; }
+.university { font-size: 18pt; font-weight: bold; }
+.school, .department { font-size: 14pt; font-weight: bold; margin-top: 5pt; }
+.course { font-size: 16pt; font-weight: bold; margin-top: 49pt; }
+.project-title { font-size: 18pt; font-weight: bold; text-decoration: underline; margin-top: 32pt; }
+.subtitle { font-size: 14pt; font-style: italic; margin-top: 3pt; }
+.instructor { margin-top: 29pt; }
+.submission { margin-top: 4pt; }
+.class-label { font-size: 14pt; font-weight: bold; margin: 29pt 0; }
+.cover table { table-layout: fixed; }
+.cover th, .cover td { text-align: center; }
+.repository { margin-top: 86pt; }
+
+.report-toc h1 { margin-top: 0; margin-bottom: 17pt; }
+.toc-entry { display: flex; align-items: baseline; gap: 3pt; margin: 0 0 5pt; font-size: 11pt; }
+.toc-entry.main { font-weight: bold; margin-top: 7pt; }
+.toc-entry.sub { margin-left: 24pt; }
+.toc-entry a { text-decoration: none; }
+.toc-leader { flex: 1; border-bottom: 0.65pt dotted black; }
+.toc-page { text-align: right; min-width: 14pt; }
+
+@media screen {
+  body { max-width: 170mm; margin: 25.4mm auto; padding: 0 12px; }
+  .cover, .report-toc { min-height: 240mm; }
+}
+@media print {
+  body { margin: 0; }
+}

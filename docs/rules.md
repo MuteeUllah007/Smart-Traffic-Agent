@@ -57,22 +57,12 @@ The assignment asks for at least 10 rules; rule 11 exists so that rule 9 can be 
 
 ## Semantics (the decisions we made and wrote down)
 
-1. **All matching rules fire**, in the order they appear in the file. Conflicts are resolved by the data type, not by rule
-   priority: `Intersection` clamps green time into its legal range, so `HeavyQueue` and `Spillover` may both extend A1 and the
-   result can never leave 10-90 s.
-2. **Level-triggered.** While a condition stays true, every evaluation fires the rule again. Commands are therefore safe to
-   repeat (clamped or idempotent). The log marks repeats that changed nothing with `(no change)`.
-3. **Event time.** The clock in "time between" and "silence" is the timestamp of the event being processed, interpreted in the
-   `Asia/Karachi` zone. The computer's clock is never read.
-4. **When a rule is evaluated.** A *data-driven* rule (no time window, no silence) is checked when a reading arrives for an
-   intersection it reads. A *time-driven* rule (time window or silence) is checked on each clock tick.
-5. **Rule ownership.** Each rule belongs to the zone of its *home* intersection: the alphabetically first intersection its
-   condition reads or, if the condition names none, the first intersection named by its actions. Only that zone's worker
-   evaluates the rule. A rule may read intersections of another zone and then sees their newest reading as processed so far
-   (it can lag by one instant).
-6. **Bad rules are skipped, not fatal.** Syntax errors, unknown intersections, duplicate names, `for 0 readings`,
-   `for 11 readings` (only 10 readings are remembered), `silence ... for N readings`, non-whole seconds, empty time windows and
-   invalid clock times are reported with a line number; every other rule still loads.
+1. **Rule and action order:** For a delivery, eligible rules are considered in file order and a matching rule's actions run in source order. Across workers, commands can interleave. Clamping preserves legal green time while conflicting commands remain order-dependent.
+2. **Level triggering:** Each eligible evaluation of a true condition can issue commands again. Walk phases accumulate. Signal mode changes may report no change on repeat.
+3. **Event time:** Time windows interpret the event timestamp in the configured time zone, Asia/Karachi in the demo. Windows include their start and exclude their end, with midnight wrapping. Silence uses whole seconds since the last reading or startup.
+4. **Trigger selection:** Data-driven rules are considered on a reading for any referenced condition intersection. Conditions containing time or silence are considered on ticks only. Comparisons with reading counts need all requested newest readings to exist and match.
+5. **Ownership and replay:** Time-driven rules are assigned to an owner zone using their home intersection or the first zone fallback. Data rules use a per-rule lock. A same-time non-owner trigger is suppressed after the owner fired that rule. Replay waits after readings and before advancing past tick batches. Direct submissions may observe a mixture of processed readings across zones.
+6. **Diagnostics and partial recovery:** Syntax-boundary recovery can preserve valid neighbors. A rule containing an error node, recognition exception or lexer error within its span is excluded. Semantic rejection covers unknown IDs when the parser receives a network, duplicate accepted names, invalid reading counts, non-finite thresholds, invalid or empty clock windows, and nonpositive or non-integer action seconds. See the [recovery transcript](evidence/current-experiments.txt).
 
 ## Why a little language for this? (the Assignment 2 question)
 
